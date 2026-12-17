@@ -5,6 +5,13 @@
 
 IOReturn RDNA4FB::getAttribute(IOSelect attribute, uintptr_t *value) {
 	switch (attribute) {
+		// local patch: no hardware mirroring (the pipes cannot scan one another's plane; a "Hardware Mirror" display froze on its last
+		// image) and no mirroring by default: macOS extends, and a mirror the user picks is done in software.
+		case kIOMirrorDefaultAttribute:
+			if (value) *value = 0;
+			return kIOReturnSuccess;
+		case kIOMirrorAttribute:
+			return kIOReturnUnsupported;
 		case kIOHardwareCursorAttribute:
 			// Report the DCN cursor plane when armed; otherwise force the
 			// software cursor.
@@ -20,6 +27,7 @@ IOReturn RDNA4FB::getAttribute(IOSelect attribute, uintptr_t *value) {
 }
 
 IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
+	if (attribute == kIOMirrorAttribute) return kIOReturnUnsupported;      // local patch: no hardware mirroring
 	// (S3 resume) in a boot armed for the kernel driver's S3 resume, the SYSTEM sleep request (0) and the wake that follows it touch
 	// no hardware here: the kernel driver saves the card before the sleep and re-creates the display after it (this path's AUX and stream
 	// writes would run on a card that is not set up yet, next to that driver's own link training). IOFramebuffer still gets its events:
