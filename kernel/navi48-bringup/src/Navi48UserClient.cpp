@@ -717,13 +717,15 @@ IOReturn Navi48UserClient::doReadScanFull(IOExternalMethodArguments *args) {
 bool navi48_gva_latched();
 static IOService *gGvaAlias;   // REVIEW 957: see setProperties
 IOReturn Navi48UserClient::setProperties(OSObject *properties) {
-	if (!properties || !navi48_gva_latched()) return kIOReturnNotPermitted;
+	if (!properties) return kIOReturnNotPermitted;
 	// The dictionary's class object is taken from an instance: no new link-time symbol.
 	OSDictionary *probe = OSDictionary::withCapacity(1);
 	if (!probe) return kIOReturnNoMemory;
 	OSDictionary *d = static_cast<OSDictionary *>(OSMetaClassBase::safeMetaCast(properties, probe->getMetaClass()));
 	probe->release();
 	if (!d) return kIOReturnBadArgument;
+	if (d->getObject("Navi48M6Reset")) { n48disp_m6_request_reset(); return kIOReturnSuccess; }   // local patch: the display helper, after a hardware mirror ended
+	if (!navi48_gva_latched()) return kIOReturnNotPermitted;
 	OSDictionary *m = IOService::serviceMatching("Navi48Accelerator");
 	IOService *acc = m ? IOService::copyMatchingService(m) : nullptr;
 	if (m) m->release();
