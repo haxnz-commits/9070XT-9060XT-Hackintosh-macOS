@@ -4,6 +4,22 @@ Notes for an upstream implementation. The working code is on
 [haxnz-commits/9070XT-9060XT-Hackintosh-macOS, branch `dp2-4k-cache`](https://github.com/haxnz-commits/9070XT-9060XT-Hackintosh-macOS/compare/v0.10.2...dp2-4k-cache),
 which is 10 commits on top of v0.10.2. It's written as local patches behind NVRAM switches, not as a clean feature. Take what's useful.
 
+## Summary: what was fixed, and whether it's useful to you
+
+| # | Problem | Who else hits it | What it is | Suggested upstream action |
+|---|---|---|---|---|
+| 1 | A second DP monitor that is asleep at boot never comes up. MSI monitors ACK native AUX writes with an extra length byte, and `dcn41_aux1.c` calls that an error, so training (which wakes the monitor) never runs | Anyone with an MSI (Novatek scaler) monitor on DP2 | **General bug** | Accept any native write ACK. A small change in `dcn41_aux1.c` |
+| 2 | The HDMI port can't be a third display on this card. The third-display route is hard-coded to the 9070's PHY D, and the 9060 XT's HDMI is on PHY C | Every RX 9060 XT with 2 DP + HDMI | **Board data** | A compatibility-table entry (PHY C route plus its 3 DMUB templates) chosen by device/subsystem ID instead of my `navi48-hdmi3c` switch |
+| 3 | DP2 comes up at 1080p instead of 4K. A monitor asleep at boot shows a generic 1080p stand-in EDID | Any second monitor that dozes at boot | **General improvement** | Optional: cache the last real EDID (I used NVRAM) |
+| 4 | Two identical monitors get mirrored. Their EDIDs are byte-identical (same serial), so macOS mixes them up | Anyone with two monitors of the same model | **General bug** | Make the second display's serial distinct before publishing its EDID |
+| 5 | The second DP monitor stays on the boot picture. In this layout the M6 surface table learns DP2's surfaces on the HDMI instance and vice versa, so the HDMI pipe gets downscaled 4K frames and pipe 1 gets none (`inst_geom_mismatch`) | Probably any layout where instance 1 isn't the 9070's | **Bug: root cause not found** | Worth a look in the pipe → instance mapping. My `navi48-m6swap` switch is only a workaround |
+| 6 | Surfaces learned while macOS hardware-mirrored stay on the wrong pipes | Anyone who mirrors and then un-mirrors | **General bug** | Empty the M6 table when the mirror state changes (I added a user-client trigger) |
+| 7 | A "Hardware Mirror" display freezes | Anyone whose macOS defaults to mirroring | **General** | Have RDNA4FB refuse `kIOMirrorAttribute` so macOS mirrors in software |
+
+The most broadly useful are **1** (a one-line fix that brings up sleeping MSI monitors), **2** (a table entry for 9060 XT boards) and **5** (a mapping bug that only shows when the two outputs have different sizes). The rest are smaller.
+
+The details and evidence for each are below.
+
 ## Hardware
 
 | | |
