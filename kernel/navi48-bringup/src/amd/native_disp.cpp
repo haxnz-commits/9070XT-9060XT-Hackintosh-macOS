@@ -11,6 +11,7 @@
 #include "card_profile.h"   // Amdgpu::tester_desktop()
 #include <sys/proc.h>
 #include <IOKit/IOService.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <kern/clock.h>
@@ -211,6 +212,18 @@ struct KernelEnv {
     void m6_flush_deferred() { if (n48m6flip_latched_on()) (void)n48m6::pub_rate_flush(gD.m6Rate, now_ns(), [this]() { m6_publish_now(); }); }
     uint32_t m6_learn(uint32_t id, uint32_t inst) {
         m6_flush_deferred();
+        // local patch (experiment): NVRAM navi48-m6swap=1 swaps the monitor A / monitor B instance of a LEARNED surface. On the RX 9060 XT 3-display layout the
+        // second DisplayPort monitor's 4K surfaces were learned on the HDMI instance and vice versa (the HDMI pipe got downscaled 4K frames, pipe 1 none).
+        static int swap = -1;
+        if (swap < 0) {
+            swap = 0;
+            if (IORegistryEntry *o = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+                if (OSData *d = OSDynamicCast(OSData, o->getProperty("navi48-m6swap"))) swap = d->getLength() >= 1 && ((const char *)d->getBytesNoCopy())[0] == '1';
+                o->release();
+            }
+            DLOG("m6: NVRAM navi48-m6swap: %s - local patch", swap ? "ON (monitor A / B swapped when learning)" : "off");
+        }
+        if (swap && (inst == n48m6::kInstMonA || inst == n48m6::kInstMonB)) inst = inst == n48m6::kInstMonA ? n48m6::kInstMonB : n48m6::kInstMonA;
         const uint32_t r = n48m6::learn_surface(gD.m6Surf, id, inst, n48m6flip_latched_on());   // (R3) with navi48-m6flip the eviction victim is the owner's own distance (victim_slot), not `seen`
         if (n48m6::learn_counted(r)) __atomic_add_fetch(&gD.m6Learned, 1ull, __ATOMIC_RELAXED);
         if (n48m6::learn_changed(r)) {
