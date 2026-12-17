@@ -504,7 +504,7 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		// mirrors them. The second display's serial gets its top byte flipped (checksum fixed) whenever its block 0 equals the main display's.
 		if (dpSrc && !idleSrc && d.block0EqProp) {
 			uint8_t m[128];
-			if (rdna4fb_edid_prop("EDID,AUX0", m) && memcmp(edid, m, 128u) == 0) {
+			if (rdna4fb_edid_prop("EDID,AUX0", m) && memcmp(edid, m, 126u) == 0) {      // v18b: 126 - byte 126 (the extension count) was rewritten above, 127 follows it
 				edid[15] ^= 0x80u;
 				uint8_t sum = 0; for (unsigned i = 0; i < 127u; ++i) sum = (uint8_t)(sum + edid[i]);
 				edid[127] = (uint8_t)(0u - sum);
