@@ -53,6 +53,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+extern uint32_t n48d2_monb_on_c;      /* local 3display: 1 = instance 2 drives the HDMI connector on PHY C (n48d2_insts row 2); defined in navi48_dcn.cpp */
 
 #define N48D2_ACT 98u
 
@@ -939,6 +940,63 @@ static inline uint32_t n48d2_build_off2(struct n48d2_step *s)
     N48D2_UPD(DIG3_BE_CNTL, N48D2_BE_FE3_BIT, 0u, "dcn10_link_encoder_connect_dig_be_to_fe");                               /* FE_SOURCE_SELECT &= ~0x08 */
     N48D2_UPD(SYMCLKD_CLOCK_ENABLE, N48D2_SYMCLK_FE_MASK, 0u, "dccg401_disable_symclk_se");     /* 0.0.633: SYMCLKD_FE_EN 0, FE_SRC_SEL 0 - before the DMUB's `phyd disable`; 0.0.634: AFTER the BE disconnect (reset_dio_stream_encoder, THEN disable_symclk_se) */
     N48D2_UPD(DIG3_STREAM_MAPPER, N48D2_MAPPER_LINK_MASK, 0u, "enc401_stream_encoder_map_to_link");
+    N48D2_UPD(ODM2_DATA_SOURCE_SELECT, N48D2_ODM_SEG0_MASK | N48D2_ODM_SEG123_MASK | N48D2_ODM_NUM_IN_SEG_MASK, 0xFFFF0000u, "optc401_disable_crtc");
+    N48D2_UPD(ODM2_MEMORY_CONFIG, N48D2_ODM_MEM_SEL_MASK, 0u, "optc401_disable_crtc");
+    N48D2_UPD(OTG2_CONTROL, N48D2_OTG_MASTER_EN_MASK, 0u, "optc401_disable_crtc");
+    N48D2_UPD(VTG2_CONTROL, N48D2_VTG_ENABLE_MASK, 0u, "optc401_disable_crtc");
+    N48D2_WAIT(OTG2_CONTROL, N48D2_OTG_CUR_MASTER_EN_MASK, 0u, 15000u, 10u, "optc401_disable_crtc");
+    N48D2_WAIT(OTG2_CLOCK_CONTROL, N48D2_OTG_BUSY_MASK, 0u, 150000u, 1u, "optc401_disable_crtc");
+    N48D2_UPD(OTG2_CLOCK_CONTROL, N48D2_OTG_CLOCK_GATE_DIS_MASK | N48D2_OTG_CLOCK_EN_MASK, 0u, "optc1_enable_optc_clock");
+    N48D2_UPD(ODM2_INPUT_CLOCK_CONTROL, N48D2_ODM_CLK_GATE_DIS_MASK | N48D2_ODM_CLK_EN_MASK, 0u, "optc1_enable_optc_clock");
+    N48D2_UPD(OPP_PIPE2_CONTROL, N48D2_OPP_PIPE_CLOCK_EN_MASK, 0u, "opp1_pipe_clock_control");
+    return n;
+}
+// local 3display: n48d2_build_connect2 on PHY C (DIG2 / SYMCLKC / UNIPHY_C) for instance 2
+static inline uint32_t n48d2_build_connect2c(struct n48d2_step *s)
+{
+    uint32_t n = 0u;
+    N48D2_UPD(SYMCLKC_CLOCK_ENABLE, N48D2_SYMCLK_FE_MASK, N48D2_SYMCLKC_FE_VALUE, "dccg401_enable_symclk_se");
+    N48D2_UPD(DIG2_FE_CNTL, N48D2_DIG_SOURCE_SELECT_MASK, N48D2_OTG2_INST, "enc1_dig_connect_to_otg");
+    N48D2_UPD(OTG2_CONTROL, N48D2_OTG_OUT_MUX_MASK, 0u, "optc401_set_out_mux");
+    N48D2_UPD(DIG2_FE_CNTL, N48D2_DIG_STEREOSYNC_SEL_MASK, N48D2_OTG2_INST << 4, "enc1_setup_stereo_sync");
+    N48D2_UPD(DIG2_FE_CNTL, N48D2_DIG_STEREOSYNC_GATE_MASK, N48D2_DIG_STEREOSYNC_GATE_MASK, "enc1_setup_stereo_sync");
+    N48D2_UPD(DIG2_CLOCK_PATTERN, N48D2_DIG_CLOCK_PATTERN_MASK, 0x1Fu, "enc401_stream_encoder_dvi_set_stream_attribute");
+    N48D2_UPD(DIG2_HDMI_CONTROL, N48D2_TMDS_PIXEL_ENCODING_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper");
+    N48D2_UPD(DIG2_HDMI_CONTROL, N48D2_TMDS_COLOR_FORMAT_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper");
+    N48D2_UPD(DIG2_BE_CNTL, N48D2_BE_FE2_BIT, N48D2_BE_FE2_BIT, "dcn10_link_encoder_connect_dig_be_to_fe");
+    N48D2_UPD(DIG2_FE_CLK_CNTL, N48D2_DIG_FE_MODE_MASK, N48D2_DVI_MODE, "enc401_stream_encoder_enable");
+    N48D2_UPD(DIG2_FE_CLK_CNTL, N48D2_DIG_FE_CLK_EN_MASK, N48D2_DIG_FE_CLK_EN_MASK, "enc401_stream_encoder_enable");
+    N48D2_UPD(DIG2_FE_EN_CNTL, N48D2_DIG_FE_ENABLE_MASK, 1u, "enc401_stream_encoder_enable");
+    N48D2_UPD(DIG2_STREAM_MAPPER, N48D2_MAPPER_LINK_MASK, N48D2_LINK_UNIPHY_C, "enc401_stream_encoder_map_to_link");
+    N48D2_UPD(DIG2_FIFO_CTRL0, N48D2_FIFO_PIX_PER_CYCLE_MASK, 0u, "enc401_set_dig_input_mode");
+    N48D2_UPD(DIG2_FIFO_CTRL0, N48D2_FIFO_READ_START_MASK, 7u << 2, "enc35_enable_fifo");
+    N48D2_UPD(DIG2_FE_CLK_CNTL, N48D2_DIG_FE_CLK_EN_MASK, N48D2_DIG_FE_CLK_EN_MASK, "enc35_enable_fifo");
+    N48D2_UPD(DIG2_FE_EN_CNTL, N48D2_DIG_FE_ENABLE_MASK, 1u, "enc35_enable_fifo");
+    N48D2_UPD(DIG2_FIFO_CTRL0, N48D2_FIFO_RESET_MASK, N48D2_FIFO_RESET_MASK, "enc35_reset_fifo");
+    n48d2_put(s, &n, N48D2_K_WAITIF, N48D2_DIG2_FIFO_CTRL0, N48D2_FIFO_RESET_DONE_MASK, N48D2_FIFO_RESET_DONE_MASK, 5000u, 10u, N48D2_DIG2_FE_CLK_CNTL, N48D2_DIG_FE_SYMCLK_ON_MASK, "DIG2_FIFO_CTRL0", "enc35_reset_fifo");
+    N48D2_UPD(DIG2_FIFO_CTRL0, N48D2_FIFO_RESET_MASK, 0u, "enc35_reset_fifo");
+    n48d2_put(s, &n, N48D2_K_WAITIF, N48D2_DIG2_FIFO_CTRL0, N48D2_FIFO_RESET_DONE_MASK, 0u, 5000u, 10u, N48D2_DIG2_FE_CLK_CNTL, N48D2_DIG_FE_SYMCLK_ON_MASK, "DIG2_FIFO_CTRL0", "enc35_reset_fifo");
+    N48D2_UPD(DIG2_FIFO_CTRL0, N48D2_FIFO_ENABLE_MASK, 1u, "enc35_enable_fifo");
+    return n;
+}
+// local 3display: n48d2_build_off2 on PHY C (DIG2 / SYMCLKC / UNIPHY_C) for instance 2
+static inline uint32_t n48d2_build_off2c(struct n48d2_step *s)
+{
+    uint32_t n = 0u;
+    N48D2_SET(DPG2_CONTROL, 0u, "opp2_set_disp_pattern_generator");
+    N48D2_SET(DPG2_COLOUR_R_CR, 0u, "opp2_set_disp_pattern_generator");
+    N48D2_SET(DPG2_COLOUR_G_Y, 0u, "opp2_set_disp_pattern_generator");
+    N48D2_SET(DPG2_COLOUR_B_CB, 0u, "opp2_set_disp_pattern_generator");
+    N48D2_SET(DPG2_RAMP_CONTROL, 0u, "opp2_set_disp_pattern_generator");
+    N48D2_UPD(DIG2_FIFO_CTRL0, N48D2_FIFO_ENABLE_MASK, 0u, "enc35_disable_fifo");
+    N48D2_UPD(DIG2_FE_EN_CNTL, N48D2_DIG_FE_ENABLE_MASK, 0u, "enc35_disable_fifo");
+    N48D2_UPD(DIG2_FE_CLK_CNTL, N48D2_DIG_FE_CLK_EN_MASK, 0u, "enc35_disable_fifo");
+    N48D2_UPD(DIG2_FIFO_CTRL0, N48D2_FIFO_PIX_PER_CYCLE_MASK, 0u, "enc401_set_dig_input_mode");
+    N48D2_UPD(DIG2_FE_EN_CNTL, N48D2_DIG_FE_ENABLE_MASK, 0u, "enc401_stream_encoder_enable");
+    N48D2_UPD(DIG2_FE_CLK_CNTL, N48D2_DIG_FE_CLK_EN_MASK, 0u, "enc401_stream_encoder_enable");
+    N48D2_UPD(DIG2_BE_CNTL, N48D2_BE_FE2_BIT, 0u, "dcn10_link_encoder_connect_dig_be_to_fe");
+    N48D2_UPD(SYMCLKC_CLOCK_ENABLE, N48D2_SYMCLK_FE_MASK, 0u, "dccg401_disable_symclk_se");
+    N48D2_UPD(DIG2_STREAM_MAPPER, N48D2_MAPPER_LINK_MASK, 0u, "enc401_stream_encoder_map_to_link");
     N48D2_UPD(ODM2_DATA_SOURCE_SELECT, N48D2_ODM_SEG0_MASK | N48D2_ODM_SEG123_MASK | N48D2_ODM_NUM_IN_SEG_MASK, 0xFFFF0000u, "optc401_disable_crtc");
     N48D2_UPD(ODM2_MEMORY_CONFIG, N48D2_ODM_MEM_SEL_MASK, 0u, "optc401_disable_crtc");
     N48D2_UPD(OTG2_CONTROL, N48D2_OTG_MASTER_EN_MASK, 0u, "optc401_disable_crtc");
@@ -1898,8 +1956,8 @@ static inline uint32_t n48d2_build_g(const struct n48d1_geom *g, uint32_t inst, 
     if (op == N48D2_OP_TIMING && inst == N48D2_INST_MONA) n = n48d2_build_timing_g(g, s);      /* 871: instance 1's raster is its geometry's timing (the 1080p60 geometry = n48d2_mona_dtd decoded) */
     else if (op == N48D2_OP_TIMING) { if (n48d2_dtd_decode(n48d2_mona_dtd, &t) != 0u) return 0u; n = n48d2_build_timing2(s, &t); }
     else if (op == N48D2_OP_TIMING1440) { if (inst != N48D2_INST_MONB || n48d2_dtd_decode(n48d2_monb_dtd1440, &t) != 0u) return 0u; n = n48d2_build_timing2(s, &t); }   /* 0.0.634: instance 2 only; the SAME list builder as the 1080p timing, a different descriptor */
-    else if (op == N48D2_OP_CONNECT) n = inst == N48D2_INST_MONB ? n48d2_build_connect2(s) : n48d2_build_connect(s);
-    else if (op == N48D2_OP_OFF) n = inst == N48D2_INST_MONB ? n48d2_build_off2(s) : n48d2_build_off(s);
+    else if (op == N48D2_OP_CONNECT) n = inst == N48D2_INST_MONB ? (n48d2_monb_on_c ? n48d2_build_connect2c(s) : n48d2_build_connect2(s)) : n48d2_build_connect(s);
+    else if (op == N48D2_OP_OFF) n = inst == N48D2_INST_MONB ? (n48d2_monb_on_c ? n48d2_build_off2c(s) : n48d2_build_off2(s)) : n48d2_build_off(s);
     return n <= N48D2_MAX_STEPS ? n : 0u;
 }
 static inline uint32_t n48d2_build_i(uint32_t inst, uint32_t op, struct n48d2_step *s) { return n48d2_build_g(&n48d1_geom_1080p60, inst, op, s); }
@@ -2104,15 +2162,20 @@ struct n48d2_inst {
     uint32_t odm_dss, dpg_ctl, symclk;                                           /* ODMn DATA_SOURCE_SELECT, DPGn CONTROL, SYMCLK<m+1>_CLOCK_ENABLE (the exception register) */
     uint32_t fe_bit, otg_inst, link;                                             /* the BE's FE-source bit, the OTG / OPP number, the link (UNIPHY - A) */
 };
-static const struct n48d2_inst n48d2_insts[2] = {
+static const struct n48d2_inst n48d2_insts[3] = {
     { N48D2_INST_MONA, N48D2_OTG1_CONTROL, N48D2_OTG1_FRAME_COUNT, N48D2_OTG1_STATUS, N48D2_OTG1_PHYPLL_PIXEL_RATE_CNTL, N48D2_PHYPLL_PLL2,
       N48D2_DIG2_BE_CLK_CNTL, N48D2_DIG2_BE_EN_CNTL, N48D2_DIG2_BE_CNTL, N48D2_DIG2_FE_CNTL, N48D2_DIG2_FE_CLK_CNTL, N48D2_DIG2_FE_EN_CNTL, N48D2_DIG2_FIFO_CTRL0, N48D2_DIG2_STREAM_MAPPER,
       N48D2_ODM1_DATA_SOURCE_SELECT, N48D2_DPG1_CONTROL, N48D2_SYMCLKC_CLOCK_ENABLE, N48D2_BE_FE2_BIT, N48D2_OTG1_INST, N48D2_LINK_UNIPHY_C },
     { N48D2_INST_MONB, N48D2_OTG2_CONTROL, N48D2_OTG2_FRAME_COUNT, N48D2_OTG2_STATUS, N48D2_OTG2_PHYPLL_PIXEL_RATE_CNTL, N48D2_PHYPLL_PLL3,
       N48D2_DIG3_BE_CLK_CNTL, N48D2_DIG3_BE_EN_CNTL, N48D2_DIG3_BE_CNTL, N48D2_DIG3_FE_CNTL, N48D2_DIG3_FE_CLK_CNTL, N48D2_DIG3_FE_EN_CNTL, N48D2_DIG3_FIFO_CTRL0, N48D2_DIG3_STREAM_MAPPER,
       N48D2_ODM2_DATA_SOURCE_SELECT, N48D2_DPG2_CONTROL, N48D2_SYMCLKD_CLOCK_ENABLE, N48D2_BE_FE3_BIT, N48D2_OTG2_INST, N48D2_LINK_UNIPHY_D },
+    /* local 3display: instance 2 on the RX 9060 XT's HDMI (PHY C): OTG2 / ODM2 / DPG2 / plane 2 with DIG2 / SYMCLKC / PLL2 / UNIPHY_C. Used while
+     * n48d2_monb_on_c is set (the second display runs over the DP link code on PHY B, so instance 1's HDMI route is idle). */
+    { N48D2_INST_MONB, N48D2_OTG2_CONTROL, N48D2_OTG2_FRAME_COUNT, N48D2_OTG2_STATUS, N48D2_OTG2_PHYPLL_PIXEL_RATE_CNTL, N48D2_PHYPLL_PLL2,
+      N48D2_DIG2_BE_CLK_CNTL, N48D2_DIG2_BE_EN_CNTL, N48D2_DIG2_BE_CNTL, N48D2_DIG2_FE_CNTL, N48D2_DIG2_FE_CLK_CNTL, N48D2_DIG2_FE_EN_CNTL, N48D2_DIG2_FIFO_CTRL0, N48D2_DIG2_STREAM_MAPPER,
+      N48D2_ODM2_DATA_SOURCE_SELECT, N48D2_DPG2_CONTROL, N48D2_SYMCLKC_CLOCK_ENABLE, N48D2_BE_FE2_BIT, N48D2_OTG2_INST, N48D2_LINK_UNIPHY_C },
 };
-static inline const struct n48d2_inst *n48d2_inst_get(uint32_t inst) { return inst == N48D2_INST_MONA ? &n48d2_insts[0] : inst == N48D2_INST_MONB ? &n48d2_insts[1] : (const struct n48d2_inst *)0; }
+static inline const struct n48d2_inst *n48d2_inst_get(uint32_t inst) { return inst == N48D2_INST_MONA ? &n48d2_insts[0] : inst == N48D2_INST_MONB ? &n48d2_insts[n48d2_monb_on_c ? 2 : 1] : (const struct n48d2_inst *)0; }
 
 #define N48D2_G_OK 0u
 #define N48D2_G_FORBIDDEN 1u        /* inside a named forbidden span */
@@ -2131,6 +2194,12 @@ static inline uint32_t n48d2_guard_addr_i(uint32_t inst, uint32_t abs, const cha
     if (why) *why = 0;
     if (!me) return N48D2_G_UNLISTED;                                                    /* an unknown instance writes nothing */
     if (abs == me->symclk) return N48D2_G_OK;
+    if (inst == N48D2_INST_MONB && n48d2_monb_on_c) {      /* local 3display: instance 2 on PHY C owns DIG2's front / back end registers (instance 1's HDMI route is idle) */
+        static const uint32_t c2[] = { N48D2_DIG2_FE_CNTL, N48D2_DIG2_CLOCK_PATTERN, N48D2_DIG2_HDMI_CONTROL, N48D2_DIG2_BE_CNTL, N48D2_DIG2_FE_CLK_CNTL,
+                                       N48D2_DIG2_FE_EN_CNTL, N48D2_DIG2_STREAM_MAPPER, N48D2_DIG2_FIFO_CTRL0 };
+        for (i = 0; i < sizeof c2 / sizeof c2[0]; i++) if (abs == c2[i]) return N48D2_G_OK;
+        if (abs == N48D2_SYMCLKD_CLOCK_ENABLE) { if (why) *why = "SYMCLKD (instance 2 runs on PHY C)"; return N48D2_G_OTHER; }
+    }
     if (abs == ot->symclk) { if (why) *why = "the OTHER instance's symbol clock register"; return N48D2_G_OTHER; }     /* inside the DCCG span too: named first */
     if (inst == N48D2_INST_MONB && (abs == N48D2_DPPCLK2_DTO_PARAM || abs == N48D2_DPPCLK_CTRL)) return N48D2_G_OK;     /* 0.0.635: the TWO DCCG exceptions, instance 2 alone (value / kind / mask rules below; DPPCLK0's DTO 0x159 stays forbidden) */
     if (inst == N48D2_INST_MONA && (abs == N48D2_DPPCLK1_DTO_PARAM || abs == N48D2_DPPCLK_CTRL)) return N48D2_G_OK;     /* 0.0.655: the TWO DCCG exceptions of instance 1 alone: 0x15a (SET 0x00ff00ff / 0) and 0x168 (UPDATE of mask exactly 0x8); 0x15b stays refused for instance 1, 0x15a for instance 2 */

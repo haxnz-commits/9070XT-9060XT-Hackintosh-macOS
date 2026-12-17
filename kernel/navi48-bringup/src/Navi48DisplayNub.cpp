@@ -465,7 +465,8 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		// count 0, checksum adjusted, block 1 zero). The comparison with the property covers the 126 bytes before those two.
 		const bool dpSrc = index == N48_DISPA_INDEX && n48dcn::dp2LinkUp();
 		static const char *const kAuxKey[3] = { "EDID,AUX0", "EDID,AUX1", "EDID,AUX2" };      // 866: the connector the second link was brought up on
-		const char *const propName = dpSrc ? kAuxKey[n48dcn::dp2Connector() < 3u ? n48dcn::dp2Connector() : 2u] : n48fb::edid_prop_name(geom.ddcLine);
+		const uint32_t ddcL = (index == N48_DISP_INDEX && ::n48d2_monb_on_c) ? 2u : geom.ddcLine;      // local 3display: instance 2 on PHY C reads DDC line 2
+		const char *const propName = dpSrc ? kAuxKey[n48dcn::dp2Connector() < 3u ? n48dcn::dp2Connector() : 2u] : n48fb::edid_prop_name(ddcL);
 		uint32_t es;
 		bool dpFull = false;
 		// hp1 (live hot-plug, stage P1): the slot came up WITHOUT a display (op UPIDLE). There is no EDID to read or to compare: the snapshot carries the stand-in
@@ -486,7 +487,7 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 				if (n48dcn::dp2Edid256(edid)) { dpFull = edid[126] == 1u; if (!dpFull) { edid[127] = (uint8_t)(edid[127] + edid[126] - 1u); edid[126] = 1u; } }
 				else { memcpy(edid, prop, 128u); edid[127] = (uint8_t)(edid[127] + edid[126]); edid[126] = 0u; }
 			}
-		} else es = n48dcn::fbEdid(geom.ddcLine, edid);
+		} else es = n48dcn::fbEdid(ddcL, edid);
 		if (es == N48DR_BUSY) { st = n48fb::kBusy; break; }
 		n48fb::Data d;
 		bzero(&d, sizeof d);

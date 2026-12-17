@@ -2856,3 +2856,4 @@ namespace n48dcn {
 #include "navi48_ownership_diag.inc"
 
 #include "navi48_owned_clock_diag.inc"
+extern "C" { uint32_t n48d2_monb_on_c = 0; }      // local 3display: see navi48_disp2.h (instance 2 on PHY C)

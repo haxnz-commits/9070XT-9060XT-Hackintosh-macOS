@@ -201,7 +201,8 @@ static inline uint32_t n48dm_replay_unarg(uint64_t a, uint32_t *off)
 // The disable templates (6, 11) are reused unchanged: Linux's dcn10_link_encoder_disable_output sends TRANSMITTER_CONTROL_DISABLE with pixel_clock 0 (cntl is zero-initialised), so the disable's symclk never has to match the enable's.
 enum { N48DM_TPL_NONE = 0, N48DM_TPL_PCLK_OTG3_ON = 1, N48DM_TPL_PCLK_OTG3_OFF = 2, N48DM_TPL_PCLK_OTG1_ON = 3, N48DM_TPL_PCLK_OTG1_OFF = 4, N48DM_TPL_PHYC_ENABLE_DVI = 5, N48DM_TPL_PHYC_DISABLE = 6, N48DM_TPL_DIGC_SETUP_DVI = 7,
        N48DM_TPL_PCLK_OTG2_ON = 8, N48DM_TPL_PCLK_OTG2_OFF = 9, N48DM_TPL_PHYD_ENABLE_DVI = 10, N48DM_TPL_PHYD_DISABLE = 11, N48DM_TPL_DIGD_SETUP_DVI = 12,
-       N48DM_TPL_PCLK_OTG2_1440_ON = 13, N48DM_TPL_PHYD_ENABLE_DVI_1440 = 14, N48DM_TPL_DIGD_SETUP_DVI_1440 = 15, N48DM_TPL_COUNT = 15 };
+       N48DM_TPL_PCLK_OTG2_1440_ON = 13, N48DM_TPL_PHYD_ENABLE_DVI_1440 = 14, N48DM_TPL_DIGD_SETUP_DVI_1440 = 15,
+       N48DM_TPL_PCLK_OTG2C_ON = 16, N48DM_TPL_PHYC2_ENABLE_DVI = 17, N48DM_TPL_DIGC2_SETUP_DVI = 18, N48DM_TPL_COUNT = 18 };   /* local 3display: instance 2 on PHY C */
 struct n48dm_tpl { const char *name; uint32_t dw[5]; };       /* header, d1..d4; dwords 5..15 of the slot are zero */
 static const struct n48dm_tpl n48dm_tpls[N48DM_TPL_COUNT] = {
     { "pclk-otg3-on",  { N48DM_HDR_PCLK, 0x0016A8C8u, 0x00022017u, 0x00000003u, 0u } },
@@ -219,12 +220,16 @@ static const struct n48dm_tpl n48dm_tpls[N48DM_TPL_COUNT] = {
     { "pclk-otg2-1440-on",    { N48DM_HDR_PCLK, 0x0024D998u, 0x00022017u, 0x00000002u, 0u } },       /* 0.0.634: 2415000 x 100 Hz = 241.5 MHz */
     { "phyd-enable-dvi-1440", { N48DM_HDR_XMIT, 0x04020103u, 0x00005E56u, 0x000C0004u, 0u } },       /* 0.0.634: 24150 x 10 kHz = 241.5 MHz */
     { "digd-setup-dvi-1440",  { N48DM_HDR_DIGENC, 0x04020F03u, 0x00005E56u, 0x00000000u, 0u } },     /* 0.0.634: 24150 x 10 kHz = 241.5 MHz */
+    /* local 3display (RX 9060 XT): instance 2 (OTG2) on the HDMI connector at PHY C - PLL2 (0x16) as template 3 but crtc 2; PHY C and DIGC as 5 / 7 */
+    { "pclk-otg2c-on",    { N48DM_HDR_PCLK, 0x0016A8C8u, 0x00022016u, 0x00000002u, 0u } },
+    { "phyc2-enable-dvi", { N48DM_HDR_XMIT, 0x04020102u, 0x00003A02u, 0x000C0003u, 0u } },
+    { "digc2-setup-dvi",  { N48DM_HDR_DIGENC, 0x04020F02u, 0x00003A02u, 0x00000000u, 0u } },
 };
 static inline const struct n48dm_tpl *n48dm_tpl_get(uint32_t id) { return (id >= 1u && id <= N48DM_TPL_COUNT) ? &n48dm_tpls[id - 1u] : (const struct n48dm_tpl *)0; }
 /* 0.0.652 (M5), widened in 0.0.653: while the monitor B's plane is HELD (disp2 fbhold 2) the DMUB must not touch what the framebuffer scans. 0.0.652 refused only the two monitor B TEARDOWN templates (pclk-otg2-off, phyd-disable); the M5 review found the
  * ON templates (pclk otg2-on / otg2-1440-on, phyd-enable*, digd-setup*) and raw `dmubsend disable 0x7800` still passed. 0.0.653: EVERY monitor B template (ids 8..15: otg2 / phyd / digd) is refused while HELD; the monitor A's (3..7: otg1 / phyc / digc) and
  * the OTG3 probe (1, 2) are unaffected. `dmubsend replay` is refused as well while HELD (it could replay a teardown slot sent earlier). Pure. */
-static inline int n48dm_tpl_held_refuses(uint32_t id) { return id >= N48DM_TPL_PCLK_OTG2_ON && id <= N48DM_TPL_DIGD_SETUP_DVI_1440; }
+static inline int n48dm_tpl_held_refuses(uint32_t id) { return (id >= N48DM_TPL_PCLK_OTG2_ON && id <= N48DM_TPL_DIGD_SETUP_DVI_1440) || (id >= N48DM_TPL_PCLK_OTG2C_ON && id <= N48DM_TPL_DIGC2_SETUP_DVI); }   /* local 3display: 16..18 are instance 2's too */
 /* 0.0.655: the same for the MONA (instance 1): while ITS plane is HELD every monitor A template (ids 3..7: pclk-otg1-on / -off, phyc-enable-dvi, phyc-disable, digc-setup-dvi - the teardowns are 4 and 6) is refused, and so is a raw slot aimed at
  * the monitor A's DMUB context 0x7000 (DFP3, "HDMI (SINK-B)" above; SUSPECTED: the monitor A's connector object id was never established). The monitor B's refusals above are unchanged and tied to the MONB's HELD state. Pure. */
 static inline int n48dm_tpl_mona_held_refuses(uint32_t id) { return id >= N48DM_TPL_PCLK_OTG1_ON && id <= N48DM_TPL_DIGC_SETUP_DVI; }

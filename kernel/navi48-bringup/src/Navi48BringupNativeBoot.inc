@@ -585,6 +585,22 @@ void Navi48Bringup::nativeBoot() {
 		if (k != n48dcn::kDp2NoConnector) { dp2 = true; dp2Idle = true; dp2Conn = k; }
 		N48LOG("native-boot: no second display and navi48-dp2idle=1: the second display's slot comes up idle (parked on connector %u)%s", k, dp2Idle ? "" : " - REFUSED: no connector may carry a second link");
 	}
+
+	// local 3display (RX 9060 XT): NVRAM navi48-hdmi3c=1 lights the HDMI connector on PHY C (ddc 2, hpd 3) as a THIRD display on instance 2
+	// (OTG2 / plane 2 with DIG2 / SYMCLKC / PLL2), next to the main DisplayPort display and the second one on the DP link. Opt-in: without the
+	// switch nothing here runs. The port is taken from the route table (the stock hot-plug helper reads HPD byte 3, the RX 9070's HDMI pin).
+	if (!hdmi3 && dp2 && nb_nvram_u32("navi48-hdmi3c") == 1u && amdgpu::card_profile_for_device(0x7550) != &amdgpu::card()) {
+		const n48ports::Port *h = nullptr;
+		for (unsigned i = 0; portTable.ok && i < portTable.count; ++i) {
+			const auto &q = portTable.port[i];
+			if (q.kind == n48ports::Kind::HDMI && q.link == 2 && q.hpdPin == 3u && q.ddc == 2u) h = &portTable.port[i];
+		}
+		const bool plug = h && hpdY != 0xffffffffu && n48ports::plugged(*h, hpdY);
+		bool edid = false;
+		for (unsigned i = 0; plug && i < 30 && !edid; ++i) { if ((edid = nb_framebuffer_ready(pci, "EDID,DDC2"))) break; IOSleep(100); }
+		if (plug && edid) { hdmi3 = true; ::n48d2_monb_on_c = 1u; }
+		N48LOG("native-boot: local 3display: HDMI on PHY C as the third display: %s", !h ? "no HDMI port on PHY C in the route table" : !plug ? "the connector is empty" : !edid ? "plugged, no EDID over DDC2" : "yes (instance 2 on PHY C)");
+	}
 	// (ports step 3a, navi44/ports/PLAN.md) an HDMI monitor on the connector that is the upstream "monitor A" route - HDMI on UNIPHY C,
 	// DDC line 2, hot-plug pin 3 (the RX 9060 XT's third connector) - is driven as the second display through instance 1 (OTG1 / DIG2 / PHY C),
 	// whose firmware command templates (3 / 5 / 7) and display ops exist unchanged. Only with the tester switch NVRAM navi48-hdmic=1, only when no
@@ -704,6 +720,11 @@ void Navi48Bringup::nativeBoot() {
 		{ 98, 0x202, "disp2-connect" }, { 98, 0x208, "disp2-plane" }, { 98, 0x209, "disp2-show" }, { 98, 0x20b, "disp2-crc" }, { 98, 0x20e, "disp2-fbhold" },
 		{ 105, 0x2, "fbpublish" } };
 	// The same stage for the HDMI monitor on PHY C (instance 1, templates 3 / 5 / 7 = pclk-otg1-on, phyc-enable-dvi, digc-setup-dvi)
+	// local 3display: the third display's stage on PHY C (templates 16 / 17 / 18 = pclk-otg2c-on, phyc2-enable-dvi, digc2-setup-dvi; verbs as `seq`)
+	static const NbStep seq3c[] = {
+		{ 95, 0x10314c5054ull, "pclk-otg2c-on" }, { 98, 0x201, "disp2-timing" }, { 95, 0x11314c5054ull, "phyc2-enable" }, { 95, 0x12314c5054ull, "digc2-setup" },
+		{ 98, 0x202, "disp2-connect" }, { 98, 0x208, "disp2-plane" }, { 98, 0x209, "disp2-show" }, { 98, 0x20b, "disp2-crc" }, { 98, 0x20e, "disp2-fbhold" },
+		{ 105, 0x2, "fbpublish" } };
 	static const NbStep seqC[] = {
 		{ 95, 0x3314c5054ull, "pclk-otg1-on" }, { 98, 0x101, "disp2c-timing" }, { 95, 0x5314c5054ull, "phyc-enable" }, { 95, 0x7314c5054ull, "digc-setup" },
 		{ 98, 0x102, "disp2c-connect" }, { 98, 0x108, "disp2c-plane" }, { 98, 0x109, "disp2c-show" }, { 98, 0x10b, "disp2c-crc" }, { 98, 0x10e, "disp2c-fbhold" },
@@ -974,8 +995,10 @@ void Navi48Bringup::nativeBoot() {
 				if (kr != kIOReturnSuccess || !verb_ok(98)) { stop = "status page"; sv = x[0]; break; }
 			}
 			bool published3 = false;
-			for (size_t i = 0; !stop && i < sizeof(seq) / sizeof(seq[0]); ++i) {
-				const auto &s = seq[i];
+			const NbStep *sq3 = ::n48d2_monb_on_c ? seq3c : seq;      // local 3display
+			const size_t sq3n = ::n48d2_monb_on_c ? sizeof(seq3c) / sizeof(seq3c[0]) : sizeof(seq) / sizeof(seq[0]);
+			for (size_t i = 0; !stop && i < sq3n; ++i) {
+				const auto &s = sq3[i];
 				if (i != 0) changed = true;
 				bool ok = false;
 				if (s.action == 95) {      // The firmware commands go through the second-display engine's sender (verb 95 is the pre-OS ring protocol only: status 22 under the loaded DAL firmware)
