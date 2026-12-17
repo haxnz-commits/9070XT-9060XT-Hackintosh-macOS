@@ -159,8 +159,22 @@ bool auxRead(void *, uint32_t off, uint32_t *v) { *v = rd(abs2(off + R.kAuxDelta
 bool auxWrite(void *p, uint32_t off, uint32_t v) { return wr(*static_cast<Ctx *>(p), abs2(off + R.kAuxDelta), v); }
 bool auxGuard(void *p) { return alive(*static_cast<Ctx *>(p)); }
 void auxDelay(void *, uint32_t us) { dcn_udelay(nullptr, us); }
+unsigned gChunkedReads = 0;   // local patch v4: multi-byte reads that needed the 1-byte fallback this op
 bool dpcd_read(Ctx &c, uint32_t address, uint8_t *out, unsigned n) {
-    const int rc = (int)dcn41_aux1_transfer(&c.link.aux_io, &c.link.aux, true, false, address, out, n);
+    int rc = (int)dcn41_aux1_transfer(&c.link.aux_io, &c.link.aux, true, false, address, out, n);
+    // local patch v4: this MSI sink answers 1-byte AUX reads but times out on longer replies right after power-on.
+    // Fall back to one byte per transfer (same DPCD contents, more transactions) instead of failing the whole native boot.
+    if (rc == DCN41_AUX_TIMEOUT && n > 1u && !c.link.aux.engine_held && alive(c)) {
+        c.link.aux.poisoned = false;
+        uint8_t tmp[16];
+        unsigned i = 0;
+        for (; i < n && i < sizeof tmp; ++i) {
+            rc = (int)dcn41_aux1_transfer(&c.link.aux_io, &c.link.aux, true, false, address + i, &tmp[i], 1);
+            if (rc != DCN41_AUX_OK) break;
+        }
+        if (rc == DCN41_AUX_OK) { memcpy(out, tmp, n); ++gChunkedReads; }
+        N48LOG("DP2 dpcd read 0x%05x x%u: timed out whole, 1-byte fallback rc %d after %u byte(s)", address, n, rc, i);
+    }
     return rc == DCN41_AUX_OK || stop(c, N48DP2_AUX, 100u + (uint32_t)rc, 0x80000000u | address);
 }
 bool dpcd_write(Ctx &c, uint32_t address, uint8_t v) {
@@ -309,15 +323,24 @@ int edidXfer(void *p, uint8_t action, uint32_t address, const uint8_t *data, uin
 }
 void edidDelay(void *, unsigned us) { dcn_udelay(nullptr, us); }
 // Never fatal for the link: a failed read leaves the cache empty and the publication falls back to the one-block EDID.
+uint8_t gEdidSeed[256]; uint32_t gEdidSeedLen = 0;   // local patch v13: the framebuffer driver's EDID of the second sink
 bool read_edid(Ctx &c) {
     static uint8_t base[EdidAux::BlockBytes], all[EdidAux::CacheBytes];      // single flight (gBusy): not on the kernel stack
     const EdidAux::Transport io { &c, edidXfer, edidDelay };
     size_t len = 0; uint32_t failed = 0;
+    // local patch v11: single attempt again (v10's 3x retry busy-waited long on a half-awake sink; a spinlock-timeout panic followed).
     EdidAux::Status st = EdidAux::readBlock(io, 0, base);
     if (st == EdidAux::Status::Ok && !EdidAux::baseValid(base)) st = EdidAux::Status::Header;
     if (st == EdidAux::Status::Ok) st = EdidAux::readComplete(io, base, all, sizeof all, len, failed);
+    if (c.link.aux.poisoned && !c.link.aux.engine_held) c.link.aux.poisoned = false;
     gEdidStatus = (uint32_t)st; gEdidBlock = failed; gEdidLen = 0;
     if (st == EdidAux::Status::Ok && len >= EdidAux::BlockBytes && len <= sizeof gEdid) { memcpy(gEdid, all, len); gEdidLen = (uint32_t)len; }
+    // local patch v13: the sink is often still waking when this runs (before training), so the read comes back empty. The framebuffer
+    // driver (RDNA4FB) read the same monitor's EDID earlier at boot; use that copy so the slot gets the monitor's own timing and name.
+    if (gEdidLen == 0u && gEdidSeedLen >= EdidAux::BlockBytes && gEdidSeedLen <= sizeof gEdid) {
+        memcpy(gEdid, gEdidSeed, gEdidSeedLen); gEdidLen = gEdidSeedLen; gEdidStatus = 0u;
+        N48LOG("DP2 EDID over AUX2: read failed (status %u); using the framebuffer driver's copy (%u bytes) - local patch v13", (unsigned)st, gEdidSeedLen);
+    }
     N48LOG("DP2 EDID over AUX2: status %u (0 = ok), %u byte(s), failed block %u, extension blocks announced %u; AUX transfers %u",
            gEdidStatus, gEdidLen, failed, (unsigned)base[126], c.link.aux.transfers);
     return gEdidLen != 0u;
@@ -385,8 +408,34 @@ bool stage_pad(Ctx &c) {
     }
     return true;
 }
+// local patch (sleeping sink): a monitor whose DP receiver dozes at power-on misses the first AUX transfer (TIMEOUT x3 -> poisoned).
+// Linux wraps the per-transfer budget in an outer loop (drm_dp_dpcd_access: 32 tries, plus a wake-up read of DPCD 0x000); do the same
+// here, bounded to ~2 s of the op's 4 s deadline. Only a silent sink (TIMEOUT, engine released) is retried; anything else falls through.
+// local patch v3/v4: wake read of DPCD 0x000 (retried on timeout, as Linux's outer loop), then SET_POWER = D0 (drm_dp_link_power_up).
+int aux_retry(Ctx &c, bool write, uint32_t address, uint8_t *buf, unsigned n, unsigned maxTries, unsigned gapMs, unsigned *triesOut) {
+    int rc = DCN41_AUX_TIMEOUT; unsigned t = 0;
+    for (; t < maxTries; ++t) {
+        rc = (int)dcn41_aux1_transfer(&c.link.aux_io, &c.link.aux, true, write, address, buf, n);
+        if (rc != DCN41_AUX_TIMEOUT || c.link.aux.engine_held || !alive(c)) break;
+        c.link.aux.poisoned = false;
+        IOSleep(gapMs);
+    }
+    if (rc == DCN41_AUX_TIMEOUT && !c.link.aux.engine_held) c.link.aux.poisoned = false;
+    *triesOut = t;
+    return rc;
+}
+void wake_sink(Ctx &c) {
+    // v6: wake read only (retried on timeout). No SET_POWER write: this MSI sink rejects it (reply class 5) and that poisoned the AUX state,
+    // so every relink failed at the caps read. Never leave the state poisoned for the stock reads that follow.
+    uint8_t rev = 0; unsigned t1 = 0;
+    gChunkedReads = 0;
+    const int r1 = aux_retry(c, false, 0x000, &rev, 1, 20u, 50u, &t1);
+    if (c.link.aux.poisoned && !c.link.aux.engine_held) c.link.aux.poisoned = false;
+    N48LOG("DP2 sink wake: rev read rc %d (%u retries, rev 0x%02x)", r1, t1, rev);
+}
 bool stage_caps(Ctx &c) {
     c.r->stage = 3;
+    wake_sink(c);
     if (!dpcd_read(c, 0x000, c.r->dpcd, 16)) return false;
     Caps caps = decode(c.r->dpcd);
     if (caps.extended) { if (!dpcd_read(c, 0x2200, c.r->ext, 16)) return false; c.r->have_ext = 1; caps = decode(c.r->ext); }
@@ -450,16 +499,42 @@ bool stage_enable(Ctx &c) {
     if (!(sc & kSymclkRootEnable)) { N48LOG("DP2: SYMCLKC root enable was 0 after the transmitter ENABLE (0x%08x): setting it", sc); if (!upd(c, abs1(R.kSymclk), kSymclkRootEnable, kSymclkRootEnable)) return false; }
     return true;
 }
+// local patch v7: a sink in standby (this MSI) does not ACK the setup writes cleanly (first one, D0, gave reply class 5), and the stock code stopped
+// here, before any training pattern reached the wire. Linux keeps going: retry, give the sink time after D0, then train - the patterns on the
+// main link are what bring a dozing receiver up. Each write is retried and logged; failures no longer end the op before training.
+bool sink_set(Ctx &c, uint32_t a, uint8_t v) {
+    for (unsigned t = 0; t < 5u; ++t) {
+        uint8_t b = v;
+        const int rc = (int)dcn41_aux1_transfer(&c.link.aux_io, &c.link.aux, true, true, a, &b, 1);
+        if (rc == DCN41_AUX_OK) {
+            uint8_t back = 0xff;
+            const int rr = (int)dcn41_aux1_transfer(&c.link.aux_io, &c.link.aux, true, false, a, &back, 1);
+            if (rr == DCN41_AUX_OK && back == v) { if (t) N48LOG("DP2 sink set 0x%03x=0x%02x: ok after %u retr%s", a, v, t, t == 1u ? "y" : "ies"); return true; }
+            N48LOG("DP2 sink set 0x%03x=0x%02x: try %u write ok, read-back rc %d value 0x%02x", a, v, t, rr, back);
+        } else {
+            N48LOG("DP2 sink set 0x%03x=0x%02x: try %u rc %d reply %u status 0x%08x", a, v, t, rc, (unsigned)c.link.aux.reply, c.link.aux.status);
+        }
+        if (c.link.aux.engine_held || !alive(c)) return false;
+        c.link.aux.poisoned = false;
+        IOSleep(20);
+    }
+    return false;
+}
 bool stage_sink(Ctx &c) {
     c.r->stage = 8;
-    if (!dpcd_set(c, 0x600, 1)) return false;                    // D0
-    IOSleep(2);
-    if (!dpcd_set(c, 0x102, 0)) return false;                    // no training pattern
-    if ((c.r->have_ext ? c.r->ext[0] : c.r->dpcd[0]) >= 0x14u && !dpcd_set(c, 0x120, 0)) return false;      // FEC not ready (DP 1.4 register)
-    if (!dpcd_set(c, 0x108, 1)) return false;                    // 8b/10b channel coding
-    if (!dpcd_set(c, 0x107, (uint8_t)c.plan.downspread_ctrl)) return false;
-    if (!dpcd_set(c, 0x101, (uint8_t)c.plan.lane_count_set)) return false;
-    return dpcd_set(c, 0x100, (uint8_t)c.plan.bw);
+    const bool d0 = sink_set(c, 0x600, 1);                        // D0
+    IOSleep(d0 ? 2 : 100);                                         // a sink that did not take D0 cleanly gets time to power up
+    unsigned bad = d0 ? 0u : 1u;
+    if (!sink_set(c, 0x102, 0)) ++bad;                             // no training pattern
+    if ((c.r->have_ext ? c.r->ext[0] : c.r->dpcd[0]) >= 0x14u && !sink_set(c, 0x120, 0)) ++bad;      // FEC not ready (DP 1.4 register)
+    if (!sink_set(c, 0x108, 1)) ++bad;                             // 8b/10b channel coding
+    if (!sink_set(c, 0x107, (uint8_t)c.plan.downspread_ctrl)) ++bad;
+    if (!sink_set(c, 0x101, (uint8_t)c.plan.lane_count_set)) ++bad;
+    if (!sink_set(c, 0x100, (uint8_t)c.plan.bw)) ++bad;
+    if (bad) N48LOG("DP2 sink setup: %u write(s) not confirmed; training anyway (local patch v7)", bad);
+    if (c.link.aux.engine_held || !alive(c)) return stop(c, N48DP2_SINK_SETUP, 1, 0x80000600u);
+    c.link.aux.poisoned = false;
+    return true;
 }
 bool stage_train(Ctx &c) {
     c.r->stage = 9;
@@ -723,6 +798,7 @@ static_assert(kDp2NoConnector == n48dp2i::kNone, "the boot path's 'no connector'
 // hp1: the connector the idle slot is parked on at boot (n48dp2i::kNone = none may carry a second link)
 uint32_t dp2IdleConnector() { const bool a[3] = { dp2e::conn_allowed(0u), dp2e::conn_allowed(1u), dp2e::conn_allowed(2u) }; return n48dp2i::first_connector(a); }
 // 863: the first two blocks of the EDID read over AUX2 (false = not read, or the display has no extension block: the caller uses the one-block form)
+void dp2SeedEdid(const uint8_t *e, uint32_t n) { dp2e::gEdidSeedLen = 0; if (e && n >= 128u && n <= sizeof dp2e::gEdidSeed) { memcpy(dp2e::gEdidSeed, e, n); dp2e::gEdidSeedLen = n; } }   // local patch v13
 bool dp2Edid256(uint8_t out[256]) {
     if (dp2e::gEdidLen < 256u || !out) return false;
     memcpy(out, dp2e::gEdid, 256u);

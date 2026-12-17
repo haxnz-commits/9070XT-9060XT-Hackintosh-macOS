@@ -100,7 +100,9 @@ static enum dcn41_aux1_result attempt(const struct dcn41_aux1_io *io,struct dcn4
  if(s->reply==2)return DCN41_AUX_DEFER;
  if(s->reply==1)return DCN41_AUX_NACK;
  if(s->reply)return DCN41_AUX_REPLY;
- if(writing)return count==1?DCN41_AUX_OK:DCN41_AUX_REPLY; /* ACKM: not handled */
+ /* local patch v8: a native write ACK (reply 0) is a completed write, whatever the reply length: an MSI MAG 274UPF answers
+  * every other write ACK with one extra byte (status count 2). Linux treats a native write ACK as success too. */
+ if(writing)return DCN41_AUX_OK;
  if(count!=size+1)return DCN41_AUX_PARTIAL;
  *io_fault=true;
  for(i=0;i<size;i++){

@@ -71,6 +71,9 @@ struct Session {
             if(code==0) {
                 // AMD ACK with no M byte means the full write was accepted.
                 // ACK+M is the accepted write-byte count, not read payload.
+                // local patch v10: an MSI MAG 274UPF pads the ACK of a zero-length request (address-only start, the closing STOP) with one
+                // byte. Linux treats such an ACK as complete; without this the STOP "fails" and the whole EDID block is thrown away.
+                if(length==0 && count==1) { *actual=0; return Status::Ok; }
                 if(write) {
                     if(count>1 || (count==1 && (!reply || reply[0]!=length)))
                         return Status::ReplyShape;

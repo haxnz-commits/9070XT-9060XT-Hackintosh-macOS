@@ -519,6 +519,9 @@ void Navi48Bringup::nativeBoot() {
 		}
 	}
 // HDMI40-END
+	// local patch v5: NVRAM navi48-nohdmi2=1: in macOS the HDMI display never takes the second display (the TV stays plugged in for other OSes),
+	// so a DisplayPort monitor that is slow at power-on gets the slot (or the idle slot with navi48-dp2idle=1) instead.
+	if (hdmi && nb_nvram_u32("navi48-nohdmi2") == 1u) { hdmi = false; N48LOG("native-boot: local patch: navi48-nohdmi2=1: the HDMI display is ignored for the second display"); }
 	// 858 (C3 M-B2): no HDMI display, the switch, and the framebuffer driver read an EDID over AUX channel 2 while the 4K is on another
 	// connector: the second display is the DisplayPort sink on connector 2 (instance 1, pipe 1).
 	bool dp2 = false;
@@ -565,7 +568,19 @@ void Navi48Bringup::nativeBoot() {
 	// comes up anyway - pipe 1 without a link, its plane, the nub published OFFLINE - so that a monitor plugged into a free DisplayPort connector later is lit and
 	// adopted by the hot-plug watcher (866 / 917). Absent / 0 = as before: one display, no slot, a later monitor needs a restart.
 	bool dp2Idle = false;
-	if (n48dcn::dp2IdleWanted(nb_nvram_u32("navi48-dp2idle"), dp2Allowed, foreign, hdmi, dp2)) {
+	// local patch v9: park the idle DP slot only when another DisplayPort connector has a monitor plugged in (hot-plug HIGH, even asleep: the
+	// relink can wake it since v8). With nothing on a second DisplayPort, no slot is parked and the HDMI display (hdmic, PHY C) takes the second
+	// display as before - so the TV is used in macOS only when the second monitor is unplugged, with no switch to flip.
+	bool dpWaiting = false; int dpWaitingLink = -1;
+	{
+		const int mainLink = (int)(amdgpu::gPortSwap.on ? amdgpu::gPortSwap.port : n48port::kHome);
+		for (unsigned i = 0; portTable.ok && i < portTable.count && hpdY != 0xffffffffu; ++i) {
+			const auto &q = portTable.port[i];
+			if (q.kind == n48ports::Kind::DP && q.link >= 0 && (int)q.link != mainLink && n48ports::plugged(q, hpdY)) { dpWaiting = true; dpWaitingLink = q.link; }
+		}
+		N48LOG("native-boot: local patch v9: second DisplayPort sink plugged: %s (PHY %d)", dpWaiting ? "yes - the slot waits for it" : "no - HDMI may take the second display", dpWaitingLink);
+	}
+	if (dpWaiting && n48dcn::dp2IdleWanted(nb_nvram_u32("navi48-dp2idle"), dp2Allowed, foreign, hdmi, dp2)) {
 		const uint32_t k = n48dcn::dp2IdleConnector();
 		if (k != n48dcn::kDp2NoConnector) { dp2 = true; dp2Idle = true; dp2Conn = k; }
 		N48LOG("native-boot: no second display and navi48-dp2idle=1: the second display's slot comes up idle (parked on connector %u)%s", k, dp2Idle ? "" : " - REFUSED: no connector may carry a second link");
@@ -894,6 +909,12 @@ void Navi48Bringup::nativeBoot() {
 				N48LOG("native-boot: the clock floor is held: the second display comes up at its EDID preferred timing");
 			}
 		}
+		{   // local patch v13: hand the framebuffer driver's EDID of the second sink to the link code (its own read races the sink waking up)
+			uint8_t se[256]; uint32_t sl = 0;
+			if (!dp2Idle && pci) sl = nb_framebuffer_edid(pci, kAuxKey[dp2Conn < 3u ? dp2Conn : 2u], se, 256u);
+			n48dcn::dp2SeedEdid(sl >= 128u ? se : nullptr, sl);
+			N48LOG("native-boot: local patch v13: framebuffer EDID of the second sink: %u byte(s)", sl);
+		}
 		Navi48Dp2Report *lr = IONew(Navi48Dp2Report, 1);
 		if (!lr) { fail("dp2-link", 0, 0, 0); return; }
 		// hp1: the idle slot has no link to train (op UPIDLE); with a display it is `up`, as before
@@ -904,9 +925,23 @@ void Navi48Bringup::nativeBoot() {
 			snprintf(bs, sizeof bs, "%ux%u %u kHz, source %u, verdict %u, %u model fields", bi[0], bi[1], bi[2], bi[3], bi[4], bi[5]);
 			setProperty("Navi48,NativeBootSecondGeometry", bs);
 		}
-		const uint32_t lrc = lr->rc, lstage = lr->stage, lreason = lr->reason;
+		uint32_t lrc = lr->rc, lstage = lr->stage, lreason = lr->reason;
+		uint32_t lbadv = lbad;
+		// local patch v5: a DisplayPort sink that is not ready at power-on no longer costs the whole native boot. With navi48-dp2idle=1 the slot
+		// comes up idle instead (op UPIDLE, as when no sink is found) and the hot-plug watcher relinks the monitor once it answers.
+		if ((lbadv || lrc != 0u) && !dp2Idle && nb_nvram_u32("navi48-dp2idle") == 1u) {
+			N48LOG("native-boot: local patch: second DisplayPort link failed (stage %u rc %u reason %u): falling back to the idle slot; the hot-plug watcher relinks it", lstage, lrc, lreason);
+			memset(lr, 0, sizeof(*lr));
+			(void)n48dcn::dp2(N48DP2_OP_DOWN, N48DP2_MAGIC, lr, bringupContext());      // v8: a failed training leaves the link half up; UPIDLE wants it idle
+			N48LOG("native-boot: local patch: link down before the idle slot -> rc %u stage %u reason %u", lr->rc, lr->stage, lr->reason);
+			memset(lr, 0, sizeof(*lr));
+			lbadv = n48dcn::dp2(N48DP2_OP_UPIDLE, N48DP2_MAGIC, lr, bringupContext());
+			lrc = lr->rc; lstage = lr->stage; lreason = lr->reason;
+			if (!lbadv && lrc == 0u) { dp2Idle = true; setProperty("Navi48,SecondSlot", "idle after a failed link at boot: lit at the first relink (local patch v5)"); }
+			N48LOG("native-boot: local patch: idle slot fallback -> rc %u stage %u reason %u", lrc, lstage, lreason);
+		}
 		IODelete(lr, Navi48Dp2Report, 1);
-		if (lbad || lrc != 0u) { fail("dp2-link", lstage, lrc, lreason); return; }
+		if (lbadv || lrc != 0u) { fail("dp2-link", lstage, lrc, lreason); return; }
 		N48LOG("native-boot: second DisplayPort link up after %llu ms", ms());
 		decide4k();
 		static const struct { uint32_t action; uint64_t arg; const char *name; } seq2[] = {
