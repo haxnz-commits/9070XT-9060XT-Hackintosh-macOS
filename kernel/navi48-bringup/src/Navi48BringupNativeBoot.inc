@@ -935,6 +935,12 @@ void Navi48Bringup::nativeBoot() {
 			if (!dp2Idle && pci) sl = nb_framebuffer_edid(pci, kAuxKey[dp2Conn < 3u ? dp2Conn : 2u], se, 256u);
 			n48dcn::dp2SeedEdid(sl >= 128u ? se : nullptr, sl);
 			N48LOG("native-boot: local patch v13: framebuffer EDID of the second sink: %u byte(s)", sl);
+			uint32_t cl = 0;      // local patch v17: the last EDID DP2 showed awake
+			if (!dp2Idle) if (IORegistryEntry *o = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+				if (OSData *cd = OSDynamicCast(OSData, o->getProperty("navi48-dp2edid"))) { cl = cd->getLength(); n48dcn::dp2CacheEdid((const uint8_t *)cd->getBytesNoCopy(), cl); }
+				o->release();
+			}
+			N48LOG("native-boot: local patch v17: cached EDID of the second connector (NVRAM navi48-dp2edid): %u byte(s)", cl);
 		}
 		Navi48Dp2Report *lr = IONew(Navi48Dp2Report, 1);
 		if (!lr) { fail("dp2-link", 0, 0, 0); return; }

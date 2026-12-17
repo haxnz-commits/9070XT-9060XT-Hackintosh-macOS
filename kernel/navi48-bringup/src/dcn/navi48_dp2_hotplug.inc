@@ -73,6 +73,7 @@ void hp_thread(void *, wait_result_t) {
     Navi48Dp2Report *r = IONew(Navi48Dp2Report, 1);
     while (r && !__atomic_load_n(&gHpStop, __ATOMIC_ACQUIRE)) {
         IOSleep(n48dp2hp::kTickMs);
+        edid_persist();      // local patch v17
         if (__atomic_load_n(&gHpStop, __ATOMIC_ACQUIRE)) break;
         const bool devReady = gDcn.dev != nullptr && __atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE) != 0u;
         if (!devReady) { gHpState = 0u; st = n48dp2hp::State{}; gEngReplug = n48e2r::ReplugState{}; gMainReplug = n48e2r::ReplugState{}; continue; }

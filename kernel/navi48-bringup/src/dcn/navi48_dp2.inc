@@ -324,6 +324,22 @@ int edidXfer(void *p, uint8_t action, uint32_t address, const uint8_t *data, uin
 void edidDelay(void *, unsigned us) { dcn_udelay(nullptr, us); }
 // Never fatal for the link: a failed read leaves the cache empty and the publication falls back to the one-block EDID.
 uint8_t gEdidSeed[256]; uint32_t gEdidSeedLen = 0;   // local patch v13: the framebuffer driver's EDID of the second sink
+// local patch v17: a DP2 sink in standby answers with its scaler's stand-in EDID (Novatek "NVT", 1080p preferred) and only shows its own once
+// training woke it. The last real EDID seen on DP2 is kept in NVRAM navi48-dp2edid and stands in for the stand-in at the next boot, so the
+// slot is built at the monitor's own (4K) timing instead of 1080p. Written by the watcher thread, only when it changed.
+bool edid_standin(const uint8_t *e, uint32_t n) { return n >= 128u && e[8] == 0x3au && e[9] == 0xd4u; }
+uint8_t gEdidCache[EdidAux::CacheBytes]; uint32_t gEdidCacheLen = 0;
+uint8_t gEdidSave[EdidAux::CacheBytes]; uint32_t gEdidSaveLen = 0; volatile uint32_t gEdidSavePending = 0;
+void edid_persist() {
+    if (!__atomic_exchange_n(&gEdidSavePending, 0u, __ATOMIC_ACQ_REL)) return;
+    IORegistryEntry *o = IORegistryEntry::fromPath("/options", gIODTPlane);
+    OSData *d = o ? OSData::withBytes(gEdidSave, gEdidSaveLen) : nullptr;
+    const bool wr = d && o->setProperty("navi48-dp2edid", d);
+    if (d) d->release();
+    if (o) o->release();
+    if (wr) { memcpy(gEdidCache, gEdidSave, gEdidSaveLen); gEdidCacheLen = gEdidSaveLen; }
+    N48LOG("DP2 EDID cache: the display's own EDID (%u bytes) %s NVRAM navi48-dp2edid - local patch v17", gEdidSaveLen, wr ? "written to" : "NOT written to");
+}
 bool read_edid(Ctx &c) {
     static uint8_t base[EdidAux::BlockBytes], all[EdidAux::CacheBytes];      // single flight (gBusy): not on the kernel stack
     const EdidAux::Transport io { &c, edidXfer, edidDelay };
@@ -335,11 +351,19 @@ bool read_edid(Ctx &c) {
     if (c.link.aux.poisoned && !c.link.aux.engine_held) c.link.aux.poisoned = false;
     gEdidStatus = (uint32_t)st; gEdidBlock = failed; gEdidLen = 0;
     if (st == EdidAux::Status::Ok && len >= EdidAux::BlockBytes && len <= sizeof gEdid) { memcpy(gEdid, all, len); gEdidLen = (uint32_t)len; }
+    // local patch v17: a real EDID that differs from the cache is handed to the watcher thread to store (never written from here)
+    if (gEdidLen && !edid_standin(gEdid, gEdidLen) && !gEdidSavePending && (gEdidLen != gEdidCacheLen || memcmp(gEdid, gEdidCache, gEdidLen))) {
+        memcpy(gEdidSave, gEdid, gEdidLen); gEdidSaveLen = gEdidLen; __atomic_store_n(&gEdidSavePending, 1u, __ATOMIC_RELEASE);
+    }
     // local patch v13: the sink is often still waking when this runs (before training), so the read comes back empty. The framebuffer
     // driver (RDNA4FB) read the same monitor's EDID earlier at boot; use that copy so the slot gets the monitor's own timing and name.
     if (gEdidLen == 0u && gEdidSeedLen >= EdidAux::BlockBytes && gEdidSeedLen <= sizeof gEdid) {
         memcpy(gEdid, gEdidSeed, gEdidSeedLen); gEdidLen = gEdidSeedLen; gEdidStatus = 0u;
         N48LOG("DP2 EDID over AUX2: read failed (status %u); using the framebuffer driver's copy (%u bytes) - local patch v13", (unsigned)st, gEdidSeedLen);
+    }
+    if ((gEdidLen == 0u || edid_standin(gEdid, gEdidLen)) && gEdidCacheLen >= EdidAux::BlockBytes) {
+        N48LOG("DP2 EDID over AUX2: %s; using the last EDID this connector showed awake (NVRAM navi48-dp2edid, %u bytes) - local patch v17", gEdidLen ? "the sink's standby stand-in EDID" : "nothing read", gEdidCacheLen);
+        memcpy(gEdid, gEdidCache, gEdidCacheLen); gEdidLen = gEdidCacheLen; gEdidStatus = 0u;
     }
     N48LOG("DP2 EDID over AUX2: status %u (0 = ok), %u byte(s), failed block %u, extension blocks announced %u; AUX transfers %u",
            gEdidStatus, gEdidLen, failed, (unsigned)base[126], c.link.aux.transfers);
@@ -798,6 +822,7 @@ static_assert(kDp2NoConnector == n48dp2i::kNone, "the boot path's 'no connector'
 // hp1: the connector the idle slot is parked on at boot (n48dp2i::kNone = none may carry a second link)
 uint32_t dp2IdleConnector() { const bool a[3] = { dp2e::conn_allowed(0u), dp2e::conn_allowed(1u), dp2e::conn_allowed(2u) }; return n48dp2i::first_connector(a); }
 // 863: the first two blocks of the EDID read over AUX2 (false = not read, or the display has no extension block: the caller uses the one-block form)
+void dp2CacheEdid(const uint8_t *e, uint32_t n) { dp2e::gEdidCacheLen = 0; if (e && n >= 128u && n % 128u == 0u && n <= sizeof dp2e::gEdidCache && !dp2e::edid_standin(e, n)) { memcpy(dp2e::gEdidCache, e, n); dp2e::gEdidCacheLen = n; } }   // local patch v17
 void dp2SeedEdid(const uint8_t *e, uint32_t n) { dp2e::gEdidSeedLen = 0; if (e && n >= 128u && n <= sizeof dp2e::gEdidSeed) { memcpy(dp2e::gEdidSeed, e, n); dp2e::gEdidSeedLen = n; } }   // local patch v13
 bool dp2Edid256(uint8_t out[256]) {
     if (dp2e::gEdidLen < 256u || !out) return false;

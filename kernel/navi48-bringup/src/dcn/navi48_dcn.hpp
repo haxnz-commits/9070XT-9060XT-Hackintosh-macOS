@@ -330,6 +330,7 @@ bool dp2PlaneActive();
 void dpSetSecondPipe1(bool on); bool dpSecondPipe1();   // 859 (C3 M-D)
 uint32_t dpClockPlanOwners(); bool dpClockOwnersOk(uint32_t *enabledOut);   // 861
 bool dp2Edid256(uint8_t out[256]);
+void dp2CacheEdid(const uint8_t *e, uint32_t n);   // local patch v17: NVRAM navi48-dp2edid, the last EDID DP2 showed awake
 void dp2SeedEdid(const uint8_t *e, uint32_t n);   // local patch v13: the framebuffer driver's EDID of the second sink   // 863 (S2): the EDID read over AUX2 (first two blocks)
 bool dp2LinkUp();   // 858: `up` completed this boot (and no `down` since)
 bool dp2SlotNub();  // The slot's table answers the nub: `up` completed, or the HdmiC display was adopted by the HDMI row
