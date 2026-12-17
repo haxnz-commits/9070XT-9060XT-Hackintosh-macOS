@@ -500,6 +500,17 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 			d.block0EqProp = true;
 			FBLOG("fbpublish: RDNA4FB's %s is the sink's standby stand-in; the link's own EDID is published instead - local patch v17", propName);
 		}
+		// local patch v18: two identical monitors give byte-identical EDIDs (same vendor, product AND serial), so macOS takes them for one display and
+		// mirrors them. The second display's serial gets its top byte flipped (checksum fixed) whenever its block 0 equals the main display's.
+		if (dpSrc && !idleSrc && d.block0EqProp) {
+			uint8_t m[128];
+			if (rdna4fb_edid_prop("EDID,AUX0", m) && memcmp(edid, m, 128u) == 0) {
+				edid[15] ^= 0x80u;
+				uint8_t sum = 0; for (unsigned i = 0; i < 127u; ++i) sum = (uint8_t)(sum + edid[i]);
+				edid[127] = (uint8_t)(0u - sum);
+				FBLOG("fbpublish: the second display's EDID equals the main display's; its serial is made distinct for macOS - local patch v18");
+			}
+		}
 // HDMI40-BEGIN
 		if (index == N48_DISP_INDEX && n48dcn::hdmiEdidOn())
 			d.block0EqProp = d.propPresent && n48dcn::hdmiEdidMatchesBase(prop);
