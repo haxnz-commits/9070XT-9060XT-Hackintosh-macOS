@@ -495,6 +495,11 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		d.block0Sum = n48disp_edid_sum_ok(edid); d.block0Hdr = n48disp_edid_header_ok(edid); d.block1Sum = n48disp_edid_sum_ok(edid + 128);
 		d.propPresent = idleSrc || rdna4fb_edid_prop(propName, prop);      // hp1: the idle slot has no display, hence no property (prop = the stand-in block)
 		d.block0EqProp = d.propPresent && memcmp(edid, prop, (dpSrc && !dpFull) ? 126u : 128u) == 0;
+		// local patch v17: RDNA4FB read the DP2 sink in standby (its scaler's stand-in EDID, Novatek 3a d4); the link's EDID is the monitor's own (NVRAM navi48-dp2edid)
+		if (dpSrc && !idleSrc && d.propPresent && !d.block0EqProp && prop[8] == 0x3au && prop[9] == 0xd4u && !(edid[8] == 0x3au && edid[9] == 0xd4u)) {
+			d.block0EqProp = true;
+			FBLOG("fbpublish: RDNA4FB's %s is the sink's standby stand-in; the link's own EDID is published instead - local patch v17", propName);
+		}
 // HDMI40-BEGIN
 		if (index == N48_DISP_INDEX && n48dcn::hdmiEdidOn())
 			d.block0EqProp = d.propPresent && n48dcn::hdmiEdidMatchesBase(prop);
