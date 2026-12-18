@@ -26,6 +26,7 @@
 #include <kern/clock.h>
 #include <kern/thread_call.h>
 extern "C" { extern const uint8_t fw_vcn_5_0_0[]; extern const size_t fw_vcn_5_0_0_size; }
+void n48disp_m6_request_reset_after_ms(uint32_t ms);   // local patch (m6-routing C), amd/native_disp.cpp (global scope: declared outside the namespace)
 namespace n48vcnrt {
 static State state{}; // accessed only by busy holder
 // VCNYIELD: a display change asked the VCN to end its power bracket (vcnDisplayYield); since when (us)
@@ -189,12 +190,11 @@ struct Env {
 // VCN46-END
 // VCN45-END
 };
-void n48disp_m6_request_reset_after_ms(uint32_t ms);   // local patch (m6-routing C), amd/native_disp.cpp
 static void publish(IOService&s,Report&r,uint64_t*out) {
  // local patch (m6-routing C): a VCN power change makes WindowServer reallocate its display surfaces; some come back under IDs another display just
  // freed and the surface table routes one of a display's buffers to the wrong monitor (the flicker). Empty the table once it has settled (3 s), so
  // every buffer is relearned from its own pipe. Replaces the display guard script's reset on the same event.
- if(r.op==Op::Up||r.op==Op::Down||r.op==Op::IdleDown)n48disp_m6_request_reset_after_ms(3000u);
+ if(r.op==Op::Up||r.op==Op::Down||r.op==Op::IdleDown)::n48disp_m6_request_reset_after_ms(3000u);
 // VCN45-BEGIN
  if(enabled()){publish45(s,r,out);return;}
 // VCN45-END
