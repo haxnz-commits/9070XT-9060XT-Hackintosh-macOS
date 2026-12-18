@@ -136,7 +136,7 @@ static void arrival_note(uint32_t inst, const char *why) {      // (global entry
     // displays while the late DP2 relinks) can sit on the wrong display, and without a reset it stays there (E2 without it: the flicker never settled);
     // one relearn after that is stable (verified by hand). No reset at the earlier arrivals or after a VCN power change (each one is a visible relearn).
     const uint32_t aux = (__atomic_load_n(&gD.m6Fb.fb[n48m6::kInstMonA], __ATOMIC_ACQUIRE) ? 1u : 0u) + (__atomic_load_n(&gD.m6Fb.fb[n48m6::kInstMonB], __ATOMIC_ACQUIRE) ? 1u : 0u);
-    if (aux != 0u && n >= aux) { DLOG("m6: the display order is complete: one table reset in 1.5 s - local patch m6-routing E3"); n48disp_m6_request_reset_after_ms(1500u); }
+    if (aux != 0u && n >= aux) { DLOG("m6: the display order is complete (at the last arrival): table resets in 1.5 s and 6 s - local patch m6-routing E3"); n48disp_m6_request_reset_after_ms(1500u); n48disp_m6_request_reset_after_ms(6000u); }
 }
 static uint32_t arrival_inst(uint32_t slot) {      // slot >= 1 -> the instance that became usable in that place, kInstNone = not yet
     const uint32_t n = __atomic_load_n(&gArrN, __ATOMIC_ACQUIRE);
@@ -649,6 +649,9 @@ struct KernelEnv {
             if (rd64(accel_addr() + n48disp::kAccelDm, &dm) && rd32(dm + n48disp::kDmCount, &cnt))
                 for (uint32_t k = 0; k < cnt && k < 3u; ++k) { uint64_t pp = 0; if (rd64(dm + n48disp::kDmPipes + 8u * k, &pp) && n48disp::kptr_ok(pp)) __atomic_store_n(&gSlotPipe[k], pp, __ATOMIC_RELEASE); }
             DLOG("m6: display pipes by slot: %#llx %#llx %#llx; arrival order %s - local patch m6-routing E", (unsigned long long)gSlotPipe[0], (unsigned long long)gSlotPipe[1], (unsigned long long)gSlotPipe[2], arrive_on() ? "ON" : "OFF (navi48-m6arrive=0)");
+            // (E3) the order can be complete BEFORE adopt (both extra displays usable before the map existed): the resets are requested here then
+            const uint32_t aux = (gD.m6Fb.fb[n48m6::kInstMonA] ? 1u : 0u) + (gD.m6Fb.fb[n48m6::kInstMonB] ? 1u : 0u);
+            if (arrive_on() && aux != 0u && __atomic_load_n(&gArrN, __ATOMIC_ACQUIRE) >= aux) { DLOG("m6: the display order is complete (at adopt): table resets in 1.5 s and 6 s - local patch m6-routing E3"); n48disp_m6_request_reset_after_ms(1500u); n48disp_m6_request_reset_after_ms(6000u); }
         }
         (void)Navi48MetalNub::setPublishedNumber(N48M6_PROP_LATCH, 1ull);   // tells the bundle the latch is ON (its other channel is the scan_query flag)
         n48disp_xgeom_publish();                                               // 872: and the geometry of the HDMI-class instances, before the bundle classifies its first surface
@@ -779,16 +782,21 @@ static volatile uint32_t gM6ResetAsk = 0u;
 void n48disp_m6_request_reset(void) { __atomic_store_n(&gM6ResetAsk, 1u, __ATOMIC_RELEASE); }
 void n48disp_arrival(uint32_t inst, const char *why) { arrival_note(inst, why); }      // local patch (m6-routing E): the global entry (Navi48DisplayNub.cpp, the DP2 watcher)
 // local patch (m6-routing C): a reset at a later time (0 = none pending); a newer request moves the deadline. Consumed by n48disp_m6_flush (1 s status tick).
-static volatile uint64_t gM6ResetAt = 0ull;
-void n48disp_m6_request_reset_after_ms(uint32_t ms) { __atomic_store_n(&gM6ResetAt, now_ns() + (uint64_t)ms * 1000000ull, __ATOMIC_RELEASE); }
+static volatile uint64_t gM6ResetAt[2] = { 0ull, 0ull };      // (E3) two pending resets at most: the first free slot, else the second is replaced
+void n48disp_m6_request_reset_after_ms(uint32_t ms) {
+    const uint64_t t = now_ns() + (uint64_t)ms * 1000000ull; uint64_t z = 0ull;
+    if (!__atomic_compare_exchange_n(&gM6ResetAt[0], &z, t, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) __atomic_store_n(&gM6ResetAt[1], t, __ATOMIC_RELEASE);
+}
 void n48disp_m6_flush(void) {
     if (!(n48m6_latched_on() && n48m6flip_latched_on())) return;
     // local patch: a reset asked for from user space (the display helper, after macOS's hardware mirror ended). Surfaces learned while mirrored sit on the
     // wrong pipes and the stale rule does not free them, so the table is emptied and relearned from the next submits, as at a WindowServer start.
     if (__atomic_exchange_n(&gM6ResetAsk, 0u, __ATOMIC_ACQ_REL)) { KernelEnv ke; ke.m6_reset(); DLOG("m6: surface table emptied on request (Navi48M6Reset) - local patch"); }
-    uint64_t at = __atomic_load_n(&gM6ResetAt, __ATOMIC_ACQUIRE);
-    if (at != 0ull && now_ns() >= at && __atomic_compare_exchange_n(&gM6ResetAt, &at, 0ull, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        KernelEnv ke; ke.m6_reset(); DLOG("m6: surface table emptied after a video engine power change - local patch m6-routing C");
+    for (uint32_t i = 0; i < 2u; ++i) {
+        uint64_t at = __atomic_load_n(&gM6ResetAt[i], __ATOMIC_ACQUIRE);
+        if (at != 0ull && now_ns() >= at && __atomic_compare_exchange_n(&gM6ResetAt[i], &at, 0ull, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            KernelEnv ke; ke.m6_reset(); DLOG("m6: surface table emptied (scheduled reset %u) - local patch m6-routing E3", i);
+        }
     }
     KernelEnv ke; (void)n48m6::pub_rate_flush(gD.m6Rate, now_ns(), [&ke]() { ke.m6_publish_now(); });
 }
