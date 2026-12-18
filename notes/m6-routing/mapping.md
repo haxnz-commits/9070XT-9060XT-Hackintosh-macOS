@@ -177,3 +177,14 @@ Hypothesis: the first aux display to arrive (the TV) gets the first aux pipe (sl
 crossing, and exactly why m6swap worked. Next: extend the ucprobe hook (apple/Navi48AccelPeer.cpp:1774-1800) to log, per
 IOAccelDisplayPipeUserClient2, its pipe (uc+0xe8) and the framebuffer / display it was opened for; then bind pipe -> instance at
 that open. Keep fix A active until then.
+
+## Arrival-order tests (2026-12-18 evening)
+
+- Fix D (third display published only after DP2's link was live for 1.5 s): 0 wrong-pipe surfaces (WindowServer paired
+  every pipe correctly), but the wait (9.5 s) outlasted WindowServer's start and fbpublish refuses after it (status 10,
+  ws-open): the TV was lost. Reverted.
+- NVRAM navi48-dp2liveoff=1 (MAG #2 never reported offline during its wake drop, TV published before the relink as usual):
+  crossing still there (32 wrong-pipe lines, the log cap). So WindowServer's pairing follows when a display becomes USABLE
+  (link live / mode set complete), not the online flag. Switch removed again.
+- Conclusion for upstream: the pairing is correct whenever DP2 is live before the third display is published. Flicker-free
+  routing needs the display identity (the submitting pipe) to reach the present path, instead of a learned surface table.
