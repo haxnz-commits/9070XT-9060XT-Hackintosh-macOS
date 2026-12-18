@@ -65,3 +65,10 @@ no bridge errors; decoded frame is clean (test1-decoded-frame.png).
 
 Still open: with video on, the display pictures swap between monitors (MAG #2 / TV), the issue #5 surface-routing bug,
 triggered when the VCN powers up. Also: the "VCNSessions" string is stale and the VCNRuntime counters are a power-up snapshot.
+
+## Result 2 (2026-12-18 18:41): corrected "Step 7" is the daily config
+
+NVRAM navi48-gfxmax=1 gfxcg=1 idlex=680 gva=1 vcnrt=1 plus nb/always-* flags (RDNA4 Settings Step 7, but vcnrt=1).
+Boot verified; GfxClockGating applied; GfxClockPolicy "firmware (clock follows the load)" (the 200 MHz cap is gone);
+IdleX applied 680; GVA present=0x7; VCNRT up. HEVC 1080p decode 4 s. Display guard (local/n48dispguard.sh) resets the
+surface table on VCN power-up: ~5 s of screen swapping at login, then stable (user confirmed twice).
