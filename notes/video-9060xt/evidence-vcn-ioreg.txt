@@ -1,0 +1,4 @@
+"Navi48,VCNRuntimeHistory00" = "VCNRT up seq=1 result=0(OK) powered=1 quarantine=0 reserved=1 sent=1 response=1 main_mHz=59996 activity=0 DFS=19/19->19/a PLL=2d->2d discovery=1050000 fw=1 lit=7->7 OTGdelta=6,6,6,0->6,7,6,0 sample_us=100057/101089 phase=0 attempts=0 retained=0 addr=0,0,0,0 tmr=0 ring_error=0 table_dw=0 applied=0 RPTR=0->0 WPTR=0 ring_us=0 stop=0 stop_RPTR=0 stop_WPTR=0 power=0/0/0 status=0 last_reg=0:0 ib_jobs=0 fences=0,0 ib_us=0,0 ib_ok=0 total_us=0 psp_poison=0 decode_attempt=0 decode_retained=0 decode_addr=0,0,0,0,0,0"
+"Navi48,VCN50" = "enabled: retained 160Hz owner; baseline-relative DML; reviewer card validation required"
+"Navi48,VCNService" = 1
+"Navi48,VCNServiceLastReply" = "VCN55 selector=43 rc=00000000 reason=0 flags=14487 session=48 (OK)"
