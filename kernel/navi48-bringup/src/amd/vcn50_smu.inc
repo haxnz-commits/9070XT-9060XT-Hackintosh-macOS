@@ -18,6 +18,11 @@ void vcn50HintSet(const uint32_t*words,unsigned count){
   if(words&&i<count&&n48vhint::entry_ok(words[i]))list.words[i]=words[i];
  __atomic_store(&gV50Hint,&list,__ATOMIC_RELEASE);
 }
+void vcn50HintWords(uint32_t*out){
+ V50HintList list;
+ __atomic_load(&gV50Hint,&list,__ATOMIC_ACQUIRE);
+ for(unsigned i=0;i<n48vhint::kMaxHints;++i)out[i]=list.words[i];
+}
 void vcn50HintDescribe(char*text,size_t bytes){
  if(!text||!bytes)return;
  size_t used=0;text[0]=0;

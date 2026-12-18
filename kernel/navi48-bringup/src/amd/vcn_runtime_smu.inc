@@ -2,6 +2,7 @@
 // Dedicated owner transport: never extends the generic PPSMC allowlist.
 static uint32_t gVcnrtSendMsg,gVcnrtSendResp,gVcnrtSendUs;   // The last power request: message, answer, how long it took
 void vcnrtSendLast(uint32_t&msg,uint32_t&resp,uint32_t&us){msg=gVcnrtSendMsg;resp=gVcnrtSendResp;us=gVcnrtSendUs;}
+void vcn50HintWords(uint32_t*out);   // vcn50_smu.inc: the current hint list
 n48vcnrt::Code vcnrtSend(const DeviceContext&dev,bool up,uint32_t&response,uint32_t&sent) {
  using n48vcnrt::Code;
  response=0;sent=0;
@@ -42,6 +43,21 @@ n48vcnrt::Code vcnrtSend(const DeviceContext&dev,bool up,uint32_t&response,uint3
  if(serial==UINT64_MAX||begin>UINT64_MAX-kVcnrtSendUs)return Code::Mailbox;
  const uint64_t deadline=begin+kVcnrtSendUs;
  sent=1;smu_note_traffic();
+ // The soft-minimum power hints (navi48-vcnhint / Navi48VcnPowerHint, vcn_hint_pure.h) go out before the power message, which stays
+ // the last one. Without them the VCN clock governor runs the decoder at its start-up profile: on the card three 4K60 HEVC streams
+ // saturate it at ~8 ms a picture. shortcut: soft minimums only on this path; workload / feature / DF entries stay vcnrt=2 only.
+ {
+  uint32_t hints[n48vhint::kMaxHints]={};vcn50HintWords(hints);
+  for(uint32_t w:hints){
+   if(!n48vhint::min_ok(w))continue;
+   const uint32_t param=n48vhint::entry_param(w,!up);
+   WREG32(dev,rr,0);WREG32(dev,ar,param);WREG32(dev,mr,n48vhint::kMsgSetSoftMinByFreq);
+   uint32_t a=0;
+   for(unsigned i=0;i<500;++i){a=RREG32(dev,rr);if(a||probe_now_us()>=deadline)break;IOSleep(1);}
+   SMU_LOG("VCNRT hint SetSoftMinByFreq param=%x response=%x (%s)",param,a,up?"up":"down");
+   if(!a||a==UINT32_MAX){smu_boot_dpm_invalidate();return Code::Transport;}   // unanswered: never stack the power message on it
+  }
+ }
  WREG32(dev,rr,0);WREG32(dev,ar,0);WREG32(dev,mr,msg);
  // One request, no retry, hard poll-count and wall-clock bounds.
  for(unsigned i=0;i<6000;++i){response=RREG32(dev,rr);if(response||probe_now_us()>=deadline)break;IOSleep(1);}
