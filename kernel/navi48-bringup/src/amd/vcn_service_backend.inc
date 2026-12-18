@@ -611,7 +611,7 @@ static void fill(const Session*s,n48v_reply&o){
 }
 // 0.1.171: the live sessions as one line (published as Navi48,VCNSessions by the user client; read with ioreg, no sudo): per slot its
 // codec, size, profile, whether it has the view, and the owner's low bits; then the CREATEs refused because all slots were live.
-static char gTable[512]={};static uint32_t gFullRefusals=0;
+static char gTable[1024]={};static uint32_t gFullRefusals=0;
 static void tableSay(){
  char t[sizeof gTable];int n=snprintf(t,sizeof t,"%u of %u live, %u refused full:",active(),kDecodeSlots,gFullRefusals);
  for(unsigned i=0;i<kDecodeSlots&&n>0&&size_t(n)<sizeof t;++i){const auto&v=sessions.s[i];if(!v.live)continue;

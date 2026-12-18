@@ -41,15 +41,16 @@ int main() {
   {
     // 0.1.171: every slot has a view; the arena takes what is left. The card's GART at the arena's reservation (12 Dec 2026 log):
     // 512 MiB, 0x39a8000 used with slot 0 bound, so 7 more slots of 32 + 8 MiB and 16 MiB are kept.
-    const uint64_t MiB = 1ull << 20, used = 0x39a8000ull, keep = 16 * MiB + 7 * 40 * MiB, a = arenaWant(512 * MiB, used, keep);
+    // 19 Dec 2026: a 1 GiB GART and 16 slots: 15 more slots of 32 + 8 MiB kept, the arena still gets an 8K range.
+    const uint64_t MiB = 1ull << 20, used = 0x39a8000ull, keep = 16 * MiB + (kDecodeSlots - 1) * 40 * MiB, a = arenaWant(1024 * MiB, used, keep);
     const uint64_t reach = (surfaceReach(cmax, smax) + MiB - 1) & ~(MiB - 1);
-    T(kSysSlots == kDecodeSlots && kDecodeSlots == 8u);
-    T(a >= reach && a < 2 * reach);                      // one 8K range fits, not two
-    T(used + a + keep <= 512 * MiB && (a & (MiB - 1)) == 0);
+    T(kSysSlots == kDecodeSlots && kDecodeSlots == 16u);
+    T(a >= reach);                                       // one 8K range fits
+    T(used + a + keep <= 1024 * MiB && (a & (MiB - 1)) == 0);
     T(arenaWant(512 * MiB, 0, 0) == 256 * MiB);          // capped at 256 MiB
     T(arenaWant(512 * MiB, 400 * MiB, 60 * MiB) == 0);   // 52 MiB left: no arena
     T(arenaWant(512 * MiB, 600 * MiB, 0) == 0 && arenaWant(512 * MiB, 0, 600 * MiB) == 0);
-    std::printf("arena with 8 view slots: %llu MiB (one 8K range %llu MiB)\n", (unsigned long long)(a >> 20), (unsigned long long)(reach >> 20));
+    std::printf("arena with 16 view slots: %llu MiB (one 8K range %llu MiB)\n", (unsigned long long)(a >> 20), (unsigned long long)(reach >> 20));
   }
   // ...but never the 32 MiB cap: an 8K surface on the default cap (what native() uses for every session that is not huge) is refused.
   T(!surfaceShape(4320, s8) && !surfaceShape(4352, smax));

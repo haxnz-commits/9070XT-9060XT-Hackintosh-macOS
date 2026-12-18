@@ -24,7 +24,7 @@
 #define N48V_DECODE 41u
 #define N48V_DESTROY 42u
 #define N48V_STATUS 43u
-#define N48V_MAX_SESSIONS 8u   /* 0.0.986: was 4 (Premiere opens several decoder sessions per project) */
+#define N48V_MAX_SESSIONS 16u   /* 19 Dec 2026: was 8 (0.0.986: was 4); the real limit is memory (GART windows, budgets) at CREATE */
 #define N48V_MAX_REFS 16u
 #define N48V_MAX_DPB 17u
 #define N48V_MAX_BITSTREAM (8u*1024u*1024u)

@@ -138,7 +138,8 @@ namespace amdgpu {
 // (see Deviation 4); these are only the fallbacks.
 constexpr uint64_t kFallbackVisibleVRAM  = 256ULL * 1024 * 1024;  // BAR0 default
 // 512 MiB, upstream amdgpu's default GART size (was 256 MiB: the video decoder's per-surface ranges need the room).
-constexpr uint64_t kGARTInitialSize      = 512ULL * 1024 * 1024;  // 512 MB
+// 1 GiB (19 Dec 2026, was 512 MiB): room for a GART window per video decoder session for 16 sessions (40 MiB each) plus the surface arena.
+constexpr uint64_t kGARTInitialSize      = 1024ULL * 1024 * 1024;  // 1 GiB
 //: window reserved at the TOP of the aperture for this driver's own buffers,
 // clear of Apple's bottom-up allocations (~2218 pages, 8.7 MiB). Our measured
 // footprint is 0x38000 (224 KiB); 4 MiB leaves ample headroom.
@@ -157,12 +158,12 @@ constexpr uint64_t kGARTAlignment        = 0x0000000100000000ULL;
 //   +0x00000000  fw_pri            1 MiB   PSP staging
 //   +0x00100000  PSP ring/cmd/fence       48 KiB
 //   +0x00200000  TMR               4 MiB
-//   +0x00700000  GART page table   1 MiB = 131072 PTEs = 512 MiB aperture (0.1.2; ends at +0x800000)
-//   +0x00800000  PDB0 (optional)   4 KiB
+//   +0x00700000  GART page table   2 MiB = 262144 PTEs = 1 GiB aperture (19 Dec 2026; ends at +0x900000)
+//   +0x00900000  PDB0 (optional)   4 KiB
 //   +0x01000000  fw_buf            8 MiB
 //   +0x01800000  VRAM allocator …  up to dev.vramLimit
 constexpr uint64_t kGMCGartPTVRAMOffset = 0x00700000;
-constexpr uint32_t kGMCGartPTBytes      = 1024 * 1024;   // Was 512 KiB
+constexpr uint32_t kGMCGartPTBytes      = 2 * 1024 * 1024;   // Was 1 MiB (512 MiB GART)
 // Replaces the reference's kPspReservedTopBytes heuristic with the fixed
 // layout above (Deviation 3).
 constexpr uint64_t kGMCVRAMAllocOffset  = 0x01800000;
@@ -175,7 +176,7 @@ static_assert(kGMCVRAMAllocOffset == n48rebar::kVisAllocOffset, "rebar_pure.h's 
 // and the SMU driver table (+0xE00000, amdgpu_smu.h:158). Nothing else claims
 // it, so the address is deterministic in every log — better for a page the
 // GMC walker fetches on every VMID-0 access than an allocator slot that moves.
-constexpr uint64_t kGMCPDB0VRAMOffset = 0x00800000;   // from dev.vramBase (0.1.2: was 0x780000, now behind the 1 MiB page table)
+constexpr uint64_t kGMCPDB0VRAMOffset = 0x00900000;   // from dev.vramBase (19 Dec 2026: behind the 2 MiB page table; was 0x800000)
 static_assert(kGARTInitialSize / 4096 * 8 == kGMCGartPTBytes, "the reserved page table must hold exactly the GART (review 0.1.2: a mismatch is a boot without GPU)");
 static_assert(kGMCGartPTVRAMOffset + kGMCGartPTBytes <= kGMCPDB0VRAMOffset && kGMCPDB0VRAMOffset + 4096 <= 0x00E00000, "GART page table, PDB0 and the SMU driver table (+0xE00000) must not overlap");
 constexpr uint32_t kGMCPDB0Bytes      = 4096;         // 512 entries x 8 B

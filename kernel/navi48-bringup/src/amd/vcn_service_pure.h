@@ -12,7 +12,9 @@ namespace n48vcn48 {
 // allocator that is never returned). 0.1.171: every slot (was 4): a decoder in slots 4..7 had only the BO output path, the CPU
 // reading the picture out of VRAM (~1 s for a 4K Main10 picture: Resolve, 12 Dec 2026, froze on 4K once it held more than four
 // decoders). 8 x 40 MiB of windows leave the surface arena ~150 MiB of the 512 MiB GART (arenaWant) instead of 256.
-constexpr uint64_t Budget=4096ull*1024*1024,VisibleBudget=512ull*1024*1024;
+// 19 Dec 2026: 16 slots, an 8 GiB total (the device-only pool is 14.5 GiB); the CPU-visible bound stays 512 MiB, so it is memory that
+// stops a session past ~12 of the largest kind, not the slot count.
+constexpr uint64_t Budget=8192ull*1024*1024,VisibleBudget=512ull*1024*1024;
 constexpr unsigned kDecodeSlots=N48V_MAX_SESSIONS,kSysSlots=kDecodeSlots;
 static_assert(kDecodeSlots>=kSysSlots&&kDecodeSlots<=16u,"decoder session slots");
 constexpr uint32_t align(uint32_t n,uint32_t a){return (n+a-1)&~(a-1);}

@@ -126,10 +126,11 @@ static void budgets() {
     CHECK(admits(2, bytes(hevc10_4k17) + bytes(vp9_4k), visibleBytes(hevc10_4k17) + visibleBytes(vp9_4k), h264_4k17));
     // 0.0.986: 8 session slots and a 4 GiB total. Eight of the largest sessions fit (8 x 447 MiB < 4 GiB, 8 x 41 MiB of the
     // 512 MiB visible part), so the slot count is what stops a ninth.
-    CHECK(kDecodeSlots == 8u && Budget == 4096ull * 1024 * 1024);
+    // 19 Dec 2026: 16 slots and 8 GiB: the 512 MiB visible budget is what stops the largest kind now.
+    CHECK(kDecodeSlots == 16u && Budget == 8192ull * 1024 * 1024);
     uint64_t all = 0, vis = 0; unsigned n = 0;
     while (admits(n, all, vis, hevc10_4k17)) { all += bytes(hevc10_4k17); vis += visibleBytes(hevc10_4k17); n++; }
-    CHECK(n == kDecodeSlots);
+    { unsigned want = kDecodeSlots; if (VisibleBudget / visibleBytes(hevc10_4k17) < want) want = unsigned(VisibleBudget / visibleBytes(hevc10_4k17)); if (Budget / bytes(hevc10_4k17) < want) want = unsigned(Budget / bytes(hevc10_4k17)); CHECK(n == want); }
     // Never more sessions than slots, however small.
     CHECK(admits(kDecodeSlots - 1, 0, 0, h264_1080));
     CHECK(!admits(kDecodeSlots, 0, 0, h264_1080));
