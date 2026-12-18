@@ -253,6 +253,8 @@ void hp_thread(void *, wait_result_t) {
         if (d.act == n48dp2hp::Act::Relink && done && !gLiveWant && slot_known() && n48dp2l::live(gLive, false)) live_notify("the display is back on the link");      // hp1: never with the idle slot's stand-in
         N48LOG("DP2 hot-plug: op %u -> rc %u stage %u reason %u (%s); link %s on connector %u; %u event(s), %u failed relink(s)", op, r->rc, r->stage, r->reason, busy ? "busy, asked again at the next tick" : done ? "done" : "not done",
                gLinkLive ? "LIVE" : "down", gConnReal, gHpEvents, gHpFails);
+        // local patch (m6-routing E): DP2's display (published while its link was down, e.g. the MSI's wake drop) becomes usable now: its place in the pipe order
+        if (gLinkLive && ::n48fb_nub_exists_idx(2u)) ::n48disp_arrival(1u, "DP2 link live (relink)");
     }
     if (r) IODelete(r, Navi48Dp2Report, 1);
     gHpState = 0u;
@@ -260,6 +262,7 @@ void hp_thread(void *, wait_result_t) {
 }
 }   // namespace dp2e
 
+bool dp2LinkLive() { return __atomic_load_n(&dp2e::gLinkLive, __ATOMIC_ACQUIRE) != 0u; }   // local patch (m6-routing E)
 void dp2HotplugStart() {
     using namespace dp2e;
     static volatile uint32_t gLivePubInit = 0;

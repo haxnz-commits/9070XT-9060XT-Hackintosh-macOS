@@ -600,6 +600,10 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 	      (unsigned long long)out[1], index, inst, (unsigned long long)out[2], (unsigned long long)out[3], (unsigned long long)out[4], (unsigned long long)out[5], geom.w, geom.h, (unsigned)geom.refresh1616);
 	nub->registerService();                                                           // outside the lock: matching runs the aux kext's start, which calls the ops
 	nub->release();                                                                   // the extra reference taken above
+	// local patch (m6-routing E): the display becomes usable now if its link is live (HDMI: lit by the stage before this publish; DP2: only if its link is up,
+	// else when the hot-plug watcher's relink makes it live)
+	if (inst == 2u) n48disp_arrival(2u, "published, HDMI lit");
+	else if (inst == 1u && n48dcn::dp2LinkLive()) n48disp_arrival(1u, "published with a live DP2 link");
 	out[0] = n48fb::kOk;
 	return n48fb::kOk;
 }

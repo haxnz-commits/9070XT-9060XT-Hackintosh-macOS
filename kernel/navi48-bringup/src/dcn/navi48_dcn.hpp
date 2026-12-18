@@ -356,6 +356,7 @@ bool dp2IdleSlot(); uint32_t dp2IdleConnector();
 // An HDMI display at boot is lit on the idle slot by the watcher instead of the boot HDMI stage (n48dp2i::hdmi_on_slot, and a connector to park on)
 bool dp2HdmiOnSlot(bool hdmiEdid, bool searched, bool dp2Sink, uint32_t idleNvram, bool dp2Allowed, bool foreign, bool hdmiRow, bool routeD, bool oldStage);
 void dp2SetHdmiAllowed(bool on); bool dp2HdmiLive();
+bool dp2LinkLive();   // local patch (m6-routing E): the second DisplayPort link is trained and its stream runs (read only)
 void dp2SetHdmiBootRelease(bool on);   // The boot gave the HDMI display to the slot (no boot HDMI stage): a lit HDMI encoder is the firmware's leftover
 void scanXSetRevokeLate(bool late);   // NVRAM navi48-norevokemark=1 = a size change marks the instance as taken back only after its restore (as before 0.1.124)
 void dp2SetRingCarryOff(bool off); uint32_t dp2RingCarries();   // The pre-OS firmware ring is carried over its end before a transaction (NVRAM navi48-noringcarry=1 = off)

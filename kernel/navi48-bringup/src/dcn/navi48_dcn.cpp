@@ -40,6 +40,8 @@
 // HDMI40-END
 #include "navi48_first_fault.h"
 #include "navi48_topology_gate.h"
+void n48disp_arrival(uint32_t inst, const char *why);   // local patch (m6-routing E), amd/native_disp.cpp (global scope)
+bool n48fb_nub_exists_idx(uint32_t index);              // Navi48DisplayNub.cpp (global scope)
 #include "navi48_display_ownership.h"
 #include "../amd/display_memory_observer.h"
 #include "navi48_hdmi_fw_stage.h"

@@ -99,6 +99,46 @@ bool rdy_shortcut() { return __atomic_load_n(&gD.shortcutOff, __ATOMIC_ACQUIRE) 
 
 uint64_t now_ns() { uint64_t t = 0, ns = 0; clock_get_uptime(&t); absolutetime_to_nanoseconds(t, &ns); return ns; }
 
+// ---- local patch (m6-routing E): WindowServer's display pipes follow the ORDER IN WHICH DISPLAYS BECOME USABLE --------------------------------------------------------------------
+// WindowServer hands display pipe 0, 1, 2 to the displays in the order they become usable (announced AND link live); a transaction says nothing else
+// (its only identity is the pipe, measured). The driver assumed pipe k = port k (dm+0x88[k] -> framebuffer with IOAccelIndex k). A second DisplayPort
+// monitor that drops its link once on waking and relinks late becomes usable after the HDMI display, so WindowServer drew the TV on DP2's pipe and DP2 on
+// the TV's (the constant crossing navi48-m6swap / the size rule compensated). The driver brings every display into use itself, so it records that order:
+// slot 0 is the boot display (always first), slot k >= 1 is the k-th extra display to become usable. NVRAM navi48-m6arrive=0 turns this off.
+// Limits (logged, not handled yet): a display that leaves and comes back keeps its first place for the rest of the boot.
+// (n48disp_m6_request_reset_after_ms: declared in native_disp.h)
+static volatile uint32_t gArrBusy = 0u, gArrN = 0u, gArr[2] = { n48m6::kInstNone, n48m6::kInstNone };
+static volatile uint64_t gSlotPipe[3] = { 0ull, 0ull, 0ull };
+static int gArrOn = -1;
+static bool arrive_on() {
+    if (gArrOn < 0) {
+        int on = 1;
+        if (IORegistryEntry *o = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+            if (OSData *d = OSDynamicCast(OSData, o->getProperty("navi48-m6arrive"))) on = !(d->getLength() >= 1 && ((const char *)d->getBytesNoCopy())[0] == '0');
+            o->release();
+        }
+        gArrOn = on;
+    }
+    return gArrOn == 1;
+}
+static void arrival_note(uint32_t inst, const char *why) {      // (global entry: n48disp_arrival, after this anonymous namespace)
+    if (!arrive_on() || (inst != n48m6::kInstMonA && inst != n48m6::kInstMonB)) return;
+    uint32_t exp = 0u;
+    while (!__atomic_compare_exchange_n(&gArrBusy, &exp, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) exp = 0u;
+    bool added = false; uint32_t n = __atomic_load_n(&gArrN, __ATOMIC_ACQUIRE);
+    bool known = false;
+    for (uint32_t i = 0; i < n; ++i) if (gArr[i] == inst) known = true;
+    if (!known && n < 2u) { gArr[n] = inst; __atomic_store_n(&gArrN, n + 1u, __ATOMIC_RELEASE); added = true; n++; }
+    __atomic_store_n(&gArrBusy, 0u, __ATOMIC_RELEASE);
+    if (!added) return;
+    DLOG("m6: display arrival %u: instance %u (%s) -> display pipe %u - local patch m6-routing E", n, inst, why ? why : "-", n);
+    n48disp_m6_request_reset_after_ms(1000u);      // surfaces learned under the earlier mapping are dropped and relearned
+}
+static uint32_t arrival_inst(uint32_t slot) {      // slot >= 1 -> the instance that became usable in that place, kInstNone = not yet
+    const uint32_t n = __atomic_load_n(&gArrN, __ATOMIC_ACQUIRE);
+    return slot >= 1u && slot - 1u < n ? gArr[slot - 1u] : n48m6::kInstNone;
+}
+
 // ---- the stand-in memory object (11h.1 F1): static storage, one per pipe slot; slot 5 (release) and slot 39 (map) answer, every other slot returns 0 ------------------------------------------
 alignas(16) uint8_t gStandIn[n48disp::kMaxPipes][n48disp::kObjSize];
 void *gStandInVt[n48disp::kObjVtSlots];
@@ -188,6 +228,12 @@ struct KernelEnv {
     // -- 0.0.659 (M6 Stage 1a): the latch, the framebuffer -> instance map, the surface table, the routing guard's counters (flows: native_disp_flow.h m6_*) --
     bool m6_on() { return n48m6_latched_on(); }
     uint32_t pipe_inst(uint64_t pipe) {                                  // pipe+0x98 is the pipe's framebuffer; the map was recorded by adopt from the verified pipes
+        if (pipe && arrive_on()) for (uint32_t k = 0; k < 3u; ++k) if (__atomic_load_n(&gSlotPipe[k], __ATOMIC_ACQUIRE) == pipe) {      // (E) WindowServer's numbering
+            if (k == 0u) return n48m6::kInstDp;
+            const uint32_t a = arrival_inst(k);
+            if (n48m6::inst_valid(a)) return a;
+            break;                                                         // not usable yet: the framebuffer's own instance, as before
+        }
         uint64_t fb = 0;
         if (!rd64(pipe + n48disp::kPipeFb, &fb)) return n48m6::kInstNone;
         return n48m6::inst_of_fb(gD.m6Fb, fb);
@@ -255,7 +301,15 @@ struct KernelEnv {
             const uint32_t pick = (sw && sh && n48dcn::otgRaster(n48m6::kInstMonA, &aw, &ah) && n48dcn::otgRaster(n48m6::kInstMonB, &bw, &bh))
                                 ? n48m6::pick_mon_by_size(sw, sh, aw, ah, bw, bh) : n48m6::kInstNone;
             static uint32_t picks = 0u;
-            if (pick != n48m6::kInstNone) {
+            // (E) once every extra display that has a framebuffer has its place in the arrival order, the pipe names its instance exactly: m6swap is not
+            // applied and the size rule only CROSS-CHECKS (a disagreement is logged, the instance is not changed).
+            const uint32_t aux = (__atomic_load_n(&gD.m6Fb.fb[n48m6::kInstMonA], __ATOMIC_ACQUIRE) ? 1u : 0u) + (__atomic_load_n(&gD.m6Fb.fb[n48m6::kInstMonB], __ATOMIC_ACQUIRE) ? 1u : 0u);
+            const bool byArrival = arrive_on() && aux != 0u && __atomic_load_n(&gArrN, __ATOMIC_ACQUIRE) >= aux;
+            if (byArrival) {
+                static uint32_t disagree = 0u;
+                if (pick != n48m6::kInstNone && pick != inst && ++disagree <= 32u)
+                    DLOG("m6: CROSS-CHECK: surface %u (%ux%u) on the instance %u pipe by arrival order; by size it would be instance %u (%u so far) - local patch m6-routing E", id, sw, sh, inst, pick, disagree);
+            } else if (pick != n48m6::kInstNone) {
                 if (pick != inst && ++picks <= 32u) DLOG("m6: surface %u (%ux%u) came on the instance %u pipe; by size it is instance %u's (rasters %ux%u / %ux%u) - local patch m6-routing A", id, sw, sh, inst, pick, aw, ah, bw, bh);
                 inst = pick;
             } else if (swap) inst = inst == n48m6::kInstMonA ? n48m6::kInstMonB : n48m6::kInstMonA;
@@ -575,6 +629,12 @@ struct KernelEnv {
             refs[i] = nullptr;
             __atomic_store_n(&gD.m6Fb.fb[i], map.fb[i], __ATOMIC_RELEASE);
         }
+        {   // (E) the display machine's pipes by slot: WindowServer addresses dm+0x88[k] as its k-th display
+            uint64_t dm = 0; uint32_t cnt = 0;
+            if (rd64(accel_addr() + n48disp::kAccelDm, &dm) && rd32(dm + n48disp::kDmCount, &cnt))
+                for (uint32_t k = 0; k < cnt && k < 3u; ++k) { uint64_t pp = 0; if (rd64(dm + n48disp::kDmPipes + 8u * k, &pp) && n48disp::kptr_ok(pp)) __atomic_store_n(&gSlotPipe[k], pp, __ATOMIC_RELEASE); }
+            DLOG("m6: display pipes by slot: %#llx %#llx %#llx; arrival order %s - local patch m6-routing E", (unsigned long long)gSlotPipe[0], (unsigned long long)gSlotPipe[1], (unsigned long long)gSlotPipe[2], arrive_on() ? "ON" : "OFF (navi48-m6arrive=0)");
+        }
         (void)Navi48MetalNub::setPublishedNumber(N48M6_PROP_LATCH, 1ull);   // tells the bundle the latch is ON (its other channel is the scan_query flag)
         n48disp_xgeom_publish();                                               // 872: and the geometry of the HDMI-class instances, before the bundle classifies its first surface
         m6_publish();
@@ -702,6 +762,7 @@ void n48disp_xgeom_publish(void) {
 }
 static volatile uint32_t gM6ResetAsk = 0u;
 void n48disp_m6_request_reset(void) { __atomic_store_n(&gM6ResetAsk, 1u, __ATOMIC_RELEASE); }
+void n48disp_arrival(uint32_t inst, const char *why) { arrival_note(inst, why); }      // local patch (m6-routing E): the global entry (Navi48DisplayNub.cpp, the DP2 watcher)
 // local patch (m6-routing C): a reset at a later time (0 = none pending); a newer request moves the deadline. Consumed by n48disp_m6_flush (1 s status tick).
 static volatile uint64_t gM6ResetAt = 0ull;
 void n48disp_m6_request_reset_after_ms(uint32_t ms) { __atomic_store_n(&gM6ResetAt, now_ns() + (uint64_t)ms * 1000000ull, __ATOMIC_RELEASE); }

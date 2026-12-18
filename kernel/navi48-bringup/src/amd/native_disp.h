@@ -38,6 +38,8 @@ uint32_t n48disp_m6_gen(void);
 // (R5) flush a deferred (rate-limited) table publish when its gap has passed; Status2 calls it (the 1 s keep-alive).
 void     n48disp_m6_flush(void);
 void     n48disp_m6_request_reset(void);   // local patch: empty the surface table at the next flush
+void     n48disp_arrival(uint32_t inst, const char *why);   // local patch (m6-routing E): instance `inst` became usable (announced and its link live): its place in the display-pipe order
+void     n48disp_m6_request_reset_after_ms(uint32_t ms);   // local patch (m6-routing C)
 void     n48disp_xgeom_publish(void);   /* 872 (S3c step 2): (re)write the Metal nub's "Navi48,XGeom" from the display layer's current geometry; no-op while no nub is published */
 // Navi48DisplayNub.cpp: the nub of ONE display index (1 = the monitor B, 2 = the monitor A) is published. One atomic load.
 bool     n48fb_nub_exists_idx(uint32_t index);
