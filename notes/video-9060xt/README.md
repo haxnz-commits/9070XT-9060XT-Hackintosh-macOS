@@ -52,3 +52,16 @@ Driver log of the gva-on boot: n48-log-20261218-180244.txt (this folder). More l
 - kernel.md: kernel VCN path (why no job reaches the engine on Navi 44)
 - bridge.md: VA bridge / quarantine / session handshake
 - reference.md: upstream status + Linux amdgpu Navi 44 VCN differences + display-clock side effect
+
+## Result 1 (2026-12-18 18:30): HEVC hardware decode WORKS with `navi48-vcnrt=1`
+
+NVRAM `navi48-gva=1 navi48-vcnrt=1` (Step 4 otherwise; n44vcn/n44mem left at their defaults). `vcnrt=2` selects the VCN50
+"retained 160Hz owner" path (Navi48Bringup.cpp:2250-2254), which is 9070 XT-specific and always fails on Navi 44;
+`vcnrt=1` latches the classic runtime (n48vcnrt::latch(true)), the path upstream proved on Navi 44 in Nov 2026.
+RDNA4 Settings "Step 7" writes vcnrt=2 on every card, so it is wrong for the RX 9060 XT.
+
+Test: 1080p HEVC clip -> ProRes via avconvert: 4 s (was 13-17 s in software), VTDecoderXPCService ~7 % CPU, no GVA ERROR,
+no bridge errors; decoded frame is clean (test1-decoded-frame.png).
+
+Still open: with video on, the display pictures swap between monitors (MAG #2 / TV), the issue #5 surface-routing bug,
+triggered when the VCN powers up. Also: the "VCNSessions" string is stale and the VCNRuntime counters are a power-up snapshot.
