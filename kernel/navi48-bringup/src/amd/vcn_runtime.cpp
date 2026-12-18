@@ -189,7 +189,12 @@ struct Env {
 // VCN46-END
 // VCN45-END
 };
+void n48disp_m6_request_reset_after_ms(uint32_t ms);   // local patch (m6-routing C), amd/native_disp.cpp
 static void publish(IOService&s,Report&r,uint64_t*out) {
+ // local patch (m6-routing C): a VCN power change makes WindowServer reallocate its display surfaces; some come back under IDs another display just
+ // freed and the surface table routes one of a display's buffers to the wrong monitor (the flicker). Empty the table once it has settled (3 s), so
+ // every buffer is relearned from its own pipe. Replaces the display guard script's reset on the same event.
+ if(r.op==Op::Up||r.op==Op::Down||r.op==Op::IdleDown)n48disp_m6_request_reset_after_ms(3000u);
 // VCN45-BEGIN
  if(enabled()){publish45(s,r,out);return;}
 // VCN45-END

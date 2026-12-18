@@ -676,11 +676,18 @@ void n48disp_xgeom_publish(void) {
 }
 static volatile uint32_t gM6ResetAsk = 0u;
 void n48disp_m6_request_reset(void) { __atomic_store_n(&gM6ResetAsk, 1u, __ATOMIC_RELEASE); }
+// local patch (m6-routing C): a reset at a later time (0 = none pending); a newer request moves the deadline. Consumed by n48disp_m6_flush (1 s status tick).
+static volatile uint64_t gM6ResetAt = 0ull;
+void n48disp_m6_request_reset_after_ms(uint32_t ms) { __atomic_store_n(&gM6ResetAt, now_ns() + (uint64_t)ms * 1000000ull, __ATOMIC_RELEASE); }
 void n48disp_m6_flush(void) {
     if (!(n48m6_latched_on() && n48m6flip_latched_on())) return;
     // local patch: a reset asked for from user space (the display helper, after macOS's hardware mirror ended). Surfaces learned while mirrored sit on the
     // wrong pipes and the stale rule does not free them, so the table is emptied and relearned from the next submits, as at a WindowServer start.
     if (__atomic_exchange_n(&gM6ResetAsk, 0u, __ATOMIC_ACQ_REL)) { KernelEnv ke; ke.m6_reset(); DLOG("m6: surface table emptied on request (Navi48M6Reset) - local patch"); }
+    uint64_t at = __atomic_load_n(&gM6ResetAt, __ATOMIC_ACQUIRE);
+    if (at != 0ull && now_ns() >= at && __atomic_compare_exchange_n(&gM6ResetAt, &at, 0ull, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        KernelEnv ke; ke.m6_reset(); DLOG("m6: surface table emptied after a video engine power change - local patch m6-routing C");
+    }
     KernelEnv ke; (void)n48m6::pub_rate_flush(gD.m6Rate, now_ns(), [&ke]() { ke.m6_publish_now(); });
 }
 
