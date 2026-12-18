@@ -247,6 +247,8 @@ uint32_t fbEdid(uint32_t ddcLine, uint8_t out[256]);
 // (K6) true from a native client's scanout Acquire until the console restore completed (release, watchdog, IRQ storm guard, N48N close). ONE atomic load: no lock, no register, callable from the display
 // pipe's hooks (the transaction path); it never waits on the scanout lock.
 bool scanActive();
+// local patch (m6-routing A): the active raster of OTG `otg` (read-only register reads; false = not armed / not lit / unreadable).
+bool otgRaster(uint32_t otg, uint32_t *w, uint32_t *h);
 // (V1) ONE read-only timing sample of the lit OTG for the display pipe's vblank timestamps. No register is written; nothing is armed (it reads through the read-only device attach() built, like liveRaster).
 // *periodNs = the refresh period (hTotal * vTotal / pixel clock), *delayNs = nanoseconds from the sample to the next start of vertical blank, *nowAbs = mach_absolute_time at the position read.
 // The totals, blank start and pixel clock are re-read at most every 250 ms (cached); the position is read on every call. false = no coherent sample (no device, no lit OTG, a mode trial running, a

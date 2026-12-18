@@ -14,7 +14,7 @@ while :; do
       r1=$("$B" extend 2>&1 | tail -1); sleep 2; r2=$("$B" m6reset 2>&1 | tail -1)
       logger -t n48dispguard "hardware mirror found: $r1; $r2"
     fi
-    now=$(vcn)
+    now=$(vcn); [ -f /usr/local/navi48/local/no-vcnreset ] && last=$now   # test switch: skip the video-engine reset
     if [ -n "$now" ] && [ "$now" != "$last" ]; then
       sleep 2; r=$("$B" m6reset 2>&1 | tail -1)
       logger -t n48dispguard "video engine changed ($last -> $now): $r"

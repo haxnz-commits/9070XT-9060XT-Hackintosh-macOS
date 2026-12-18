@@ -448,6 +448,13 @@ int lit_otg() {
 }  // namespace
 
 namespace n48dcn {
+// local patch (m6-routing A): read-only, the same call lit_otg() makes
+bool otgRaster(uint32_t otg, uint32_t *w, uint32_t *h) {
+	*w = *h = 0;
+	if (!gDcn.armed || otg >= DCN41_NUM_PIPES) return false;
+	bool enabled = false;
+	return dcn41_otg_get_active_size(&gDcn.d, otg, &enabled, w, h) == DCN41_OK && enabled && *w && *h;
+}
 #include "navi48_vrr.inc"   // Selector 37, variable refresh experiment on OTG0
 #include "navi48_first_fault.inc"
 

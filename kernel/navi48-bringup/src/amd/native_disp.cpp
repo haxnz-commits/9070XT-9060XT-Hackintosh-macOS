@@ -210,7 +210,7 @@ struct KernelEnv {
     }
     // A deferred publish is flushed by ANY path that runs after its gap: every submit of every pipe (here), the DP's 1 s status call (n48disp_m6_flush from n1c_scan_status) and Status2.
     void m6_flush_deferred() { if (n48m6flip_latched_on()) (void)n48m6::pub_rate_flush(gD.m6Rate, now_ns(), [this]() { m6_publish_now(); }); }
-    uint32_t m6_learn(uint32_t id, uint32_t inst, uint64_t obj = 0ull) {
+    uint32_t m6_learn(uint32_t id, uint32_t inst, uint64_t obj = 0ull, uint32_t sw = 0u, uint32_t sh = 0u) {
         m6_flush_deferred();
         // local patch (experiment): NVRAM navi48-m6swap=1 swaps the monitor A / monitor B instance of a LEARNED surface. On the RX 9060 XT 3-display layout the
         // second DisplayPort monitor's 4K surfaces were learned on the HDMI instance and vice versa (the HDMI pipe got downscaled 4K frames, pipe 1 none).
@@ -223,7 +223,18 @@ struct KernelEnv {
             }
             DLOG("m6: NVRAM navi48-m6swap: %s - local patch", swap ? "ON (monitor A / B swapped when learning)" : "off");
         }
-        if (swap && (inst == n48m6::kInstMonA || inst == n48m6::kInstMonB)) inst = inst == n48m6::kInstMonA ? n48m6::kInstMonB : n48m6::kInstMonA;
+        if (inst == n48m6::kInstMonA || inst == n48m6::kInstMonB) {
+            // local patch (m6-routing A): when the two non-main displays' rasters differ, the surface's SIZE decides which one it is for (the pipe it came on does not:
+            // WindowServer's pairing of those two pipes changes during a session). Only when the size cannot tell does the old m6swap rule apply.
+            uint32_t aw = 0, ah = 0, bw = 0, bh = 0;
+            const uint32_t pick = (sw && sh && n48dcn::otgRaster(n48m6::kInstMonA, &aw, &ah) && n48dcn::otgRaster(n48m6::kInstMonB, &bw, &bh))
+                                ? n48m6::pick_mon_by_size(sw, sh, aw, ah, bw, bh) : n48m6::kInstNone;
+            static uint32_t picks = 0u;
+            if (pick != n48m6::kInstNone) {
+                if (pick != inst && ++picks <= 32u) DLOG("m6: surface %u (%ux%u) came on the instance %u pipe; by size it is instance %u's (rasters %ux%u / %ux%u) - local patch m6-routing A", id, sw, sh, inst, pick, aw, ah, bw, bh);
+                inst = pick;
+            } else if (swap) inst = inst == n48m6::kInstMonA ? n48m6::kInstMonB : n48m6::kInstMonA;
+        }
         const uint64_t objnew0 = gD.m6Surf.objnew;
         const uint32_t r = n48m6::learn_surface(gD.m6Surf, id, inst, n48m6flip_latched_on(), obj);   // (R3) with navi48-m6flip the eviction victim is the owner's own distance (victim_slot), not `seen`
         if (gD.m6Surf.objnew != objnew0 && gD.m6Surf.objnew <= 64ull) DLOG("m6: surface %u came back as a NEW IOSurface (reused ID): replaced on instance %u (%llu so far) - local patch m6-routing B", id, inst, (unsigned long long)gD.m6Surf.objnew);

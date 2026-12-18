@@ -183,6 +183,18 @@ inline uint32_t victim_slot(const SurfTable &t) {
     return best;
 }
 inline bool acquire_busy(SurfTable &t) { uint32_t exp = 0u; return __atomic_compare_exchange_n(&t.busy, &exp, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE); }
+// local patch (m6-routing A): which of monitor A / monitor B a surface of sw x sh belongs to, from the two OTGs' active rasters (a x b). WindowServer does not keep a
+// fixed pipe <-> display pairing for the two non-main displays on the RX 9060 XT 3-display layout (the old m6swap flip was right at boot, wrong after a reallocation),
+// but a surface's size says which display it was drawn for when the two rasters differ (MAG 4K / HiDPI 6720x3780 vs TV 1920x1080). An exact raster match wins;
+// otherwise the raster with the nearest area (ratio, either way). kInstNone = cannot tell (unknown sizes, equal rasters, a tie): the caller keeps its old rule.
+inline uint32_t pick_mon_by_size(uint32_t sw, uint32_t sh, uint32_t aw, uint32_t ah, uint32_t bw, uint32_t bh) {
+    if (!sw || !sh || !aw || !ah || !bw || !bh || (aw == bw && ah == bh)) return kInstNone;
+    if (sw == aw && sh == ah) return kInstMonA;
+    if (sw == bw && sh == bh) return kInstMonB;
+    const uint64_t s = (uint64_t)sw * sh, ra = (uint64_t)aw * ah, rb = (uint64_t)bw * bh;
+    const uint64_t da = s > ra ? s * 1000u / ra : ra * 1000u / s, db = s > rb ? s * 1000u / rb : rb * 1000u / s;   // 1000 = same area
+    return da < db ? kInstMonA : db < da ? kInstMonB : kInstNone;
+}
 // local patch (m6-routing B): `obj` = the IOSurface kernel object of this submit (0 = unknown). IOSurface IDs are reused lowest-free, so when WindowServer reallocates
 // its display surfaces (login, lock screen / screensaver, the VCN power-up) a NEW surface for one monitor comes back under an ID another monitor just freed. The stale rule
 // below needs 64 submits / 256 events to notice; until then the ID routes to the OLD monitor or goes AMBIGUOUS (the screens swap / flicker). A different object under a

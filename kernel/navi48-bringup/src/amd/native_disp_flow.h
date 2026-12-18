@@ -299,7 +299,9 @@ template <class E> uint32_t m6_learn_flow(E &e, uint64_t pipe, uint64_t txn, uin
     uint32_t id = 0u;
     if (!kptr_ok(surf) || !e.class_derives(surf, n48m6::kSurfClass)) { e.m6_note_learn_skip(n48m6::kSkClass); return n48m6::kLBadId; }
     if (!e.rd32(surf + n48m6::kSurfId, &id)) { e.m6_note_learn_skip(n48m6::kSkIdRead); return n48m6::kLBadId; }
-    return e.m6_learn(id, inst, surf);                                       // local patch (m6-routing B): the IOSurface object too, so a reused ID on a new surface is replaced at once
+    uint16_t sw = 0, sh = 0;                                                 // local patch (m6-routing A): the surface's size (0 = unreadable: the size rule is skipped)
+    if (!kptr_ok(res) || !e.rd16(res + kResW, &sw) || !e.rd16(res + kResH, &sh)) sw = sh = 0;
+    return e.m6_learn(id, inst, surf, sw, sh);                               // local patch (m6-routing B): the IOSurface object too, so a reused ID on a new surface is replaced at once
 }
 
 // ---- the v1 present: a CPU copy of plane 0 into the console buffer ---------------------------------------------------------------------------------------------
