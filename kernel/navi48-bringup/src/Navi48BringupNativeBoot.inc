@@ -994,6 +994,16 @@ void Navi48Bringup::nativeBoot() {
 		// verb refuses before writing: a refusal there leaves two displays, unchanged. A stop after a change leaves pipe 2 without a framebuffer (two
 		// displays adopted, the main rate round not armed). Once the nub exists there is no way back this boot: its framebuffer must attach.
 		if (hdmi3 && dp2) {
+			// local patch (m6-routing D): bring the displays online in PORT order. WindowServer gives the second display to come online the first spare
+			// display pipe. A dozing MSI on DP2 trains at boot, drops its link once on waking and relinks a few seconds later; publishing the HDMI display
+			// in that gap made the TV the second display online, so WindowServer paired it with DP2's pipe and DP2 with the TV's (the constant crossing that
+			// navi48-m6swap / the size rule compensated). Wait until the DP2 link has been live for 1.5 s without a break (10 s at most; a monitor that is
+			// off just costs the wait, and the stage then runs as before).
+			{
+				uint32_t liveMs = 0u, waited = 0u;
+				while (waited < 10000u && liveMs < 1500u) { IOSleep(100); waited += 100u; liveMs = n48dcn::dp2LinkLive() ? liveMs + 100u : 0u; }
+				N48LOG("native-boot: third display waits for DP2 first - DP2 link %s after %u ms - local patch m6-routing D", liveMs >= 1500u ? "stable" : "NOT stable (timeout)", waited);
+			}
 			const char *stop = nullptr; uint64_t sv = 0; bool changed = false;
 			static const uint64_t pages3[3] = { 0x204ull, 0x205ull, 0x206ull };
 			for (uint64_t page : pages3) {
