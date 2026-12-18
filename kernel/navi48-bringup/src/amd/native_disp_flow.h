@@ -295,7 +295,6 @@ template <class E> uint32_t m6_learn_flow(E &e, uint64_t pipe, uint64_t txn, uin
     uint64_t tp = 0, surf = 0, res = 0;
     if (!kptr_ok(txn) || !e.rd64(txn + n48m6::kTxnPipe, &tp)) { e.m6_note_learn_skip(n48m6::kSkTxn); return n48m6::kLBadId; }
     if (tp != pipe) { e.m6_note_learn_skip(n48m6::kSkPipeMismatch); return n48m6::kLBadId; }     // the transaction names another pipe than the one hooked: nothing is learned from it
-    e.m6_dump_txn(pipe, txn, inst);                                          // local patch (m6-routing X): log-only dump of the transaction / pipe (first submits per pipe)
     if (plane0_locate(e, txn, &surf, &res) != 0u) { e.m6_note_learn_skip(n48m6::kSkPlane); return n48m6::kLBadId; }
     uint32_t id = 0u;
     if (!kptr_ok(surf) || !e.class_derives(surf, n48m6::kSurfClass)) { e.m6_note_learn_skip(n48m6::kSkClass); return n48m6::kLBadId; }

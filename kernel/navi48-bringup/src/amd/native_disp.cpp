@@ -193,26 +193,6 @@ struct KernelEnv {
         return n48m6::inst_of_fb(gD.m6Fb, fb);
     }
     n48m6::Look m6_lookup(uint32_t id) { return n48m6::lookup_surface(gD.m6Surf, id); }
-    // local patch (m6-routing X, diagnostic, log only): which display does WindowServer mean? Dump the first 0x300 bytes of a submit's transaction and of its pipe
-    // object for the first submits of each pipe, to look for a field that names the display (CG display ID, framebuffer, index). Reads only, through rd64.
-    void m6_dump_txn(uint64_t pipe, uint64_t txn, uint32_t inst) {
-        static uint64_t seenPipe[4] = {}; static uint32_t count[4] = {}, pipesDumped = 0u;
-        uint32_t k = 4u;
-        for (uint32_t i = 0; i < 4u; ++i) if (seenPipe[i] == pipe) { k = i; break; }
-        if (k == 4u) { if (pipesDumped >= 4u) return; k = pipesDumped++; seenPipe[k] = pipe; }
-        if (count[k] >= 3u) return;
-        const uint32_t n = ++count[k];
-        auto dump = [&](const char *what, uint64_t base) {
-            for (uint32_t off = 0; off < 0x300u; off += 0x40u) {
-                uint64_t q[8] = {};
-                for (uint32_t j = 0; j < 8u; ++j) if (!rd64(base + off + 8u * j, &q[j])) q[j] = 0xdeadull;
-                DLOG("m6x: pipe %#llx inst %u submit %u %s+%#05x: %016llx %016llx %016llx %016llx %016llx %016llx %016llx %016llx", (unsigned long long)pipe, inst, n, what, off,
-                     (unsigned long long)q[0], (unsigned long long)q[1], (unsigned long long)q[2], (unsigned long long)q[3], (unsigned long long)q[4], (unsigned long long)q[5], (unsigned long long)q[6], (unsigned long long)q[7]);
-            }
-        };
-        dump("txn", txn);
-        if (n == 1u) dump("pipe", pipe);
-    }
     // (S2) the table out as a property of the Metal nub (the bundle reads it). Two pipes' submit hooks can both change the table and both publish: n48m6::publish_serialised lets ONE caller publish at a time
     // and has it rebuild the blob whenever another change arrived meanwhile, so the LAST property written always carries the newest table (the hook never blocks: a caller that loses returns at once). The ~200-byte
     // blob is the file-scope gM6Blob (not the hook's stack), owned by the publisher that holds the gate.
@@ -539,8 +519,7 @@ struct KernelEnv {
                 // framebuffer carries IOAccelIndex == slot; a mismatch on slots 1 / 2 would be the constant monitor A <-> B crossing (mapping.md section 4).
                 uint32_t ax = 0xFFFFFFFFu;
                 if (e.fbOk && refs[e.inst]) if (OSNumber *n = OSDynamicCast(OSNumber, refs[e.inst]->getProperty("IOAccelIndex"))) ax = n->unsigned32BitValue();
-                DLOG("m6: dm slot %u: pipe %#llx fb %#llx -> instance %u, that fb's IOAccelIndex %u%s; fb registry ID %#llx", i, (unsigned long long)pp, (unsigned long long)f, e.inst, ax, ax == i ? "" : "  <-- SLOT != IOAccelIndex",
-                     (unsigned long long)(e.fbOk && refs[e.inst] ? refs[e.inst]->getRegistryEntryID() : 0ull));
+                DLOG("m6: dm slot %u: pipe %#llx fb %#llx -> instance %u, that fb's IOAccelIndex %u%s", i, (unsigned long long)pp, (unsigned long long)f, e.inst, ax, ax == i ? "" : "  <-- SLOT != IOAccelIndex");
             }
         }
         m6_release_refs(refs);                                             // the map only held addresses for the comparison above
