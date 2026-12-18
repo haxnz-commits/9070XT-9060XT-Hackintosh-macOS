@@ -267,6 +267,8 @@ struct ctx {
     struct drv *drv;
     struct n48_avd_function_info info;
     uint64_t pictures, failures;
+    uint64_t hevc_n, hevc_us, hevc_max_us, hevc_slow, hevc_kernel_us; /* per-context HEVC decode timing, logged at delete */
+    uint64_t hevc_call_us, hevc_call_max_us, hevc_wait_us, hevc_wait_max_us, hevc_outside_max_us; /* call = kernel round trip, wait = its turn queue, outside = bridge time around the call */
     pthread_mutex_t mu;
     struct n48_bridge *bridge; /* real decode: parser + kernel VCN session */
     struct n48_h264 *dry;      /* record mode: parser only */
@@ -461,6 +463,14 @@ static int create_contexts(void *driver, struct n48_avd_context_create *init) {
     n48t("CreateContexts -> 0");
     return 0;
 }
+static void hevc_timing_say(const struct ctx *c, const char *when) {
+    pthread_once(&log_once, log_init);
+    os_log_error(lg, "N48VA: HEVC session %p %ux%u %{public}s: %llu pictures, avg %llu us (kernel %llu, call %llu, turn wait %llu), worst %llu us (call %llu, turn wait %llu, outside call %llu), %llu over 33 ms",
+                 (const void *)c, c->info.width, c->info.height, when, (unsigned long long)c->hevc_n, (unsigned long long)(c->hevc_us / c->hevc_n),
+                 (unsigned long long)(c->hevc_kernel_us / c->hevc_n), (unsigned long long)(c->hevc_call_us / c->hevc_n), (unsigned long long)(c->hevc_wait_us / c->hevc_n),
+                 (unsigned long long)c->hevc_max_us, (unsigned long long)c->hevc_call_max_us, (unsigned long long)c->hevc_wait_max_us,
+                 (unsigned long long)c->hevc_outside_max_us, (unsigned long long)c->hevc_slow);
+}
 static int delete_contexts(void *driver, struct { uint32_t count, pad; void **contexts; } *list) {
     struct drv *d = drv_of(driver);
     n48t("DeleteContexts driver=%p list=%p", driver, (void *)list);
@@ -473,6 +483,7 @@ static int delete_contexts(void *driver, struct { uint32_t count, pad; void **co
             if (c->bridge) n48t("DeleteContexts[%u] bridge free rc=%d pictures=%llu failures=%llu", i,
                                 n48_bridge_free(c->bridge), (unsigned long long)c->pictures,
                                 (unsigned long long)c->failures);
+            if (c->hevc_n) hevc_timing_say(c, "done");
             if (c->info.kind == 0x20) {
                 n48t("DeleteContexts[%u] encoder: %llu frames, %llu bytes, %.2f ms per frame, %llu keep-awake pulses", i, (unsigned long long)c->enc_frames, (unsigned long long)c->enc_bytes,
                      c->enc_frames ? (double)c->enc_us / (double)c->enc_frames / 1000.0 : 0.0, (unsigned long long)n48keep_pulses());
@@ -1084,6 +1095,22 @@ static uint32_t decode_hevc(struct drv *d, uintptr_t cmd, uint64_t n) {
                  "kernel_us=%llu wait_us=%llu copy_us=%llu", (unsigned long long)n, rc, (unsigned long long)done.fence, in->nal_type,
                  in->poc, done.slot, done.missing, bytes, (unsigned long long)(t1 - t0) / 1000, (unsigned long long)call_ns / 1000,
                  (unsigned long long)kernel_us, (unsigned long long)n48_bridge_wait_us(c->bridge), (unsigned long long)cp_ns / 1000);
+            const uint64_t us = (t1 - t0) / 1000;
+            c->hevc_n++; c->hevc_us += us; c->hevc_kernel_us += kernel_us;
+            const uint64_t call_us = call_ns / 1000, wait_us = n48_bridge_wait_us(c->bridge), outside_us = us > call_us ? us - call_us : 0;
+            c->hevc_call_us += call_us; c->hevc_wait_us += wait_us;
+            if (call_us > c->hevc_call_max_us) c->hevc_call_max_us = call_us;
+            if (wait_us > c->hevc_wait_max_us) c->hevc_wait_max_us = wait_us;
+            if (outside_us > c->hevc_outside_max_us) c->hevc_outside_max_us = outside_us;
+            if (us > 1000000) { /* a stall: timestamped by os_log, to line up with the kernel log */
+                pthread_once(&log_once, log_init);
+                os_log_error(lg, "N48VA: HEVC stall ctx=%p picture=%llu nal=%u: %llu us (call %llu, kernel %llu, turn wait %llu, outside call %llu)", (void *)c,
+                             (unsigned long long)n, in->nal_type, (unsigned long long)us, (unsigned long long)call_us, (unsigned long long)kernel_us,
+                             (unsigned long long)wait_us, (unsigned long long)outside_us);
+            }
+            if (us > c->hevc_max_us) c->hevc_max_us = us;
+            if (us > 33000) c->hevc_slow++; /* longer than one 30 fps frame */
+            if (c->hevc_n % 600 == 0) hevc_timing_say(c, "so far");
             status = avd_status_from_bridge(rc);
             if (rc != N48_OK) why = rc == N48_RESOURCES ? "kernel resources exhausted" : "decode";
         }

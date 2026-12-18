@@ -63,6 +63,10 @@ static uint32_t borrow_connection(void) {
 }
 static int open_native(void *opaque, uint32_t *connection) {
     (void)opaque;
+    /* A connection per decoder (0.5.15). On one shared connection, a slow BoFree/DESTROY of one decoder (the kernel's own_wait under
+     * the session lock) stalled every other decoder of the process for seconds (19 Dec: aerial screensaver on 3 displays, up to 52 s).
+     * Switch file /private/tmp/n48va-shared-connection: the old shared connection. */
+    if (access("/private/tmp/n48va-shared-connection", F_OK) != 0) return open_native_once(connection);
     pthread_mutex_lock(&shared_mu);
     int rc = kIOReturnSuccess;
     if (!shared_connection) {
@@ -124,6 +128,10 @@ static int close_native(void *opaque, uint32_t connection) {
     (void)opaque;
     int rc = kIOReturnSuccess;
     pthread_mutex_lock(&shared_mu);
+    if (connection && connection != shared_connection) { /* a per-decoder connection (the default since 0.5.15) */
+        pthread_mutex_unlock(&shared_mu);
+        return IOServiceClose(connection);
+    }
     if (connection && connection == shared_connection && shared_users && !--shared_users) {
         if (!shared_borrowed) rc = IOServiceClose(connection); /* a borrowed connection belongs to the Metal bundle */
         shared_borrowed = 0;
@@ -155,7 +163,15 @@ static int call_native(void *opaque, uint32_t c, uint32_t selector,
         pthread_mutex_unlock(&shared_mu);
         return rc;
     }
-    return IOConnectCallMethod(c, selector, si, ni, in, bytes, so, no, out, outbytes);
+    const uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    const int rc = IOConnectCallMethod(c, selector, si, ni, in, bytes, so, no, out, outbytes);
+    const uint64_t ms = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0) / 1000000u;
+    if (ms >= 500) { /* a call that held up the others: which selector, on which connection */
+        pthread_once(&log_once, init_log);
+        os_log_error(logger, "slow call: selector %{public}u on connection 0x%{public}x took %{public}llu ms (rc 0x%{public}x, scalar0 %{public}llu)",
+                     selector, c, (unsigned long long)ms, rc, ni && si ? (unsigned long long)si[0] : 0ull);
+    }
+    return rc;
 }
 static int map_native(void *opaque, uint32_t c, uint32_t bo, uint8_t **p, size_t *n) {
     (void)opaque;

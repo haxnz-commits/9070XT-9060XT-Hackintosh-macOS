@@ -113,7 +113,7 @@ N48R := build/rel/Navi48VADriver.bundle
 n48rel: $(N48R)/Contents/MacOS/Navi48VADriver
 $(N48R)/Contents/MacOS/Navi48VADriver: src/n48gate.c src/n48avd.c src/record.c $(N48SRC) $(wildcard include/*.h) src/Info.plist | build .tmp
 	mkdir -p $(N48R)/Contents/MacOS
-	sed -e 's|<string>0.0.1</string>|<string>0.5.14</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>514</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
+	sed -e 's|<string>0.0.1</string>|<string>0.5.15</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>515</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
 	$(CC) $(CFLAGS) -DN48_DEFAULT_ON -bundle src/n48gate.c src/n48avd.c src/record.c $(N48SRC) -framework IOSurface -framework CoreFoundation -framework IOKit -lobjc -o $@
 	rm -rf $@.dSYM
 	codesign --force --sign - $(N48R)
