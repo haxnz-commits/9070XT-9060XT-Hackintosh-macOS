@@ -18,6 +18,8 @@ static uint8_t av1Buf[N48V_AV1_FG_BYTES]={};
 static_assert(sizeof av1Buf>=Av1Frame&&!(Av1Frame&4095u),"AV1 staging buffer");
 static bool running=false,uncertain=false;
 static uint32_t softRecoveries=0;
+static bool powerCycle=false;   // local vcn-recover: set by a soft recovery, taken by serviceCall (both under runtime busy)
+bool takePowerCycle(){const bool p=powerCycle;powerCycle=false;return p;}
 static bool replay[kDecodeSlots]={};   // VCNYIELD: decoder sessions whose firmware CREATE must be replayed (the ring was stopped under them)
 // VCNYIELD v3: sessions that can never run again (an encoder the ring was stopped under; a kept decoder whose VCN could not be
 // powered up again after the display change). They keep their memory and the application's view mapped (unmapping it under a
@@ -776,10 +778,21 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
    const bool hadRing=running;
    const bool stopped=stop(ctx,r);   // one bounded stop, as before
    if(!l.enc)decStop=stopped?1u:2u;
-   const bool recoverable=rc==Code::DecodeFailed&&active()==1u&&hadRing&&
-    can_soft_recover(stopped,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries);
+   // local vcn-recover: what the failed ring start saw (it was a bare "reply-unavailable" in the bridge before).
+   if(rc==Code::RingFailed)
+    AMDGPU_LOG("vcnrt","ring start FAILED at CREATE: error %u, waited %u us, rptr %x->%x wptr %x, bootReady %u, power start/test/stop %x/%x/%x, status %x, stop %s",
+     unsigned(r.test.ring.error),r.test.ring.waitedUs,r.test.ring.rptrBefore,r.test.ring.rptrAfter,r.test.ring.wptr,unsigned(r.test.ring.bootReady),
+     r.test.ring.powerAfterStart,r.test.ring.powerAfterTest,r.test.ring.powerAfterStop,r.test.ring.statusAfterTest,r.test.ring.stopped?"proven":"NOT proven");
+   // local vcn-recover: a decoder's FIRST ring start that failed, with the hardware stop of that start proven (startDpgAndTest
+   // runs the stop sequence after every failed start and reports it in stopped), while this is the only session: no firmware
+   // ever ran anything of any session. Free it, keep the service, power the VCN down so the next CREATE starts cold (as
+   // amdgpu does after a failed ring test) instead of quarantining video until reboot. Shares the bounded recovery budget.
+   const bool ringRecoverable=rc==Code::RingFailed&&!l.enc&&active()==1u&&!hadRing&&!running&&r.test.ring.stopped&&
+    can_soft_recover(true,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries);
+   const bool recoverable=ringRecoverable||(rc==Code::DecodeFailed&&active()==1u&&hadRing&&
+    can_soft_recover(stopped,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries));
    if(recoverable){
-    ++softRecoveries;
+    ++softRecoveries;powerCycle=true;
     n48psp::release();if(l.enc)encReport();else decReport();
     AMDGPU_LOG("vcnrt","%s: session start failed, the ring stop is proven: session freed, service kept (%u/%u recoveries)",
      l.enc?"encoder":"decoder",softRecoveries,kMaxSoftRecoveries);

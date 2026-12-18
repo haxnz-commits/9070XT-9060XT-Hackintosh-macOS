@@ -153,6 +153,14 @@ static IOReturn serviceCall(IOService&s,amdgpu::BringupContext&ctx,const uint8_t
   service50Park();
 // VCN50-END
   if(n48vcn48::faulted())state.quarantined=true;
+  // local vcn-recover: a soft-recovered session start leaves nothing in the firmware; power the VCN down now through the
+  // ordinary power-down (the idle timer's path, same display checks) so the next CREATE powers it up cold. A refused
+  // power-down only leaves it up: the next CREATE retries the ring start, the idle timer powers it down later.
+  if(n48vcn48::takePowerCycle()&&state.powered&&!state.quarantined&&!n48vcn48::active()&&!n48vcn50::window()){
+   run(s,ctx,data,bytes,Op::Down,nullptr);
+   if(!state.powered)serviceDrain();
+   AMDGPU_LOG("vcnrt","session start recovered: VCN powered %s for a cold retry",state.powered?"STILL UP (power-down refused)":"down");
+  }
 // VCN50-BEGIN
   if(n48vcn50::window()){
    if(state.quarantined)n48vcn50::requestFault(uint32_t(c));

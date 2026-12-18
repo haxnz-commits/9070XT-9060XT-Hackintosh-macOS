@@ -43,6 +43,8 @@ void retirementWake();
 void close(uint64_t); // idempotent; no caller BO is retained; busy close queues retirement
 // Backend functions called ONLY by the runtime busy holder, with PSP held for IO.
 unsigned active();bool pending();bool retained();bool faulted();
+// local vcn-recover: a session start was soft-recovered; the runtime powers the VCN down once so the next CREATE starts cold.
+bool takePowerCycle();
 // 0.1.171: the live-session line (Navi48,VCNSessions) and the all-slots-live refusal, logged now (it was silent).
 const char*sessionTable();void slotsFull(const n48v_create&);
 // VCNYIELD-BEGIN: a display change (hot-plug) needs the display owner the VCN bracket holds. yieldStop() stops the ring with
