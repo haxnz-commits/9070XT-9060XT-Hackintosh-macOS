@@ -59,3 +59,8 @@ Base: branch `m6-routing` (from `video-9060xt`, itself from `dp2-4k-cache`). Run
   (2:2 4:1 5:0 7:1 8:2 9:1 11:0 12:2 16:0 17:0 6:1 13:0): one ID mapped to monitor A (4 or 6, MAG #2 had 4 entries) is
   drawn with MAG #1's content, shown whenever MAG #1 redraws into that buffer. Size cannot separate the two identical 4K
   MAGs. dispctl m6reset (relearn) made it stable; the user is watching for when it comes back to find the trigger.
+
+## Result (2026-12-18 22:57): clean boot
+
+Kernel 9a389c0 (E arrival-order mapping + E3 + B + C, A as cross-check) + display guard resetting the table 1 s after each
+console login (loginwindow's _windowserver session and the user's). The user: "it looked like a normal macOS boot".
