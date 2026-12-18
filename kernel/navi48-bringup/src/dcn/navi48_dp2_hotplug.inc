@@ -260,7 +260,6 @@ void hp_thread(void *, wait_result_t) {
 }
 }   // namespace dp2e
 
-bool dp2LinkLive() { return __atomic_load_n(&dp2e::gLinkLive, __ATOMIC_ACQUIRE) != 0u; }   // local patch (m6-routing D)
 void dp2HotplugStart() {
     using namespace dp2e;
     static volatile uint32_t gLivePubInit = 0;
