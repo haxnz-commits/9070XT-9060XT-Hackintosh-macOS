@@ -132,8 +132,11 @@ static void arrival_note(uint32_t inst, const char *why) {      // (global entry
     __atomic_store_n(&gArrBusy, 0u, __ATOMIC_RELEASE);
     if (!added) return;
     DLOG("m6: display arrival %u: instance %u (%s) -> display pipe %u - local patch m6-routing E", n, inst, why ? why : "-", n);
-    // (E2) no table reset here: a reset makes every display relearn (a visible flicker), and with the pipes mapped by arrival (and the late slot by
-    // elimination) nothing was learned on the wrong display; a reused surface ID on a new object is replaced at once (fix B)
+    // (E3) ONE table reset, when the LAST extra display takes its place: what was learned before the order was complete (WindowServer setting up its
+    // displays while the late DP2 relinks) can sit on the wrong display, and without a reset it stays there (E2 without it: the flicker never settled);
+    // one relearn after that is stable (verified by hand). No reset at the earlier arrivals or after a VCN power change (each one is a visible relearn).
+    const uint32_t aux = (__atomic_load_n(&gD.m6Fb.fb[n48m6::kInstMonA], __ATOMIC_ACQUIRE) ? 1u : 0u) + (__atomic_load_n(&gD.m6Fb.fb[n48m6::kInstMonB], __ATOMIC_ACQUIRE) ? 1u : 0u);
+    if (aux != 0u && n >= aux) { DLOG("m6: the display order is complete: one table reset in 1.5 s - local patch m6-routing E3"); n48disp_m6_request_reset_after_ms(1500u); }
 }
 static uint32_t arrival_inst(uint32_t slot) {      // slot >= 1 -> the instance that became usable in that place, kInstNone = not yet
     const uint32_t n = __atomic_load_n(&gArrN, __ATOMIC_ACQUIRE);
