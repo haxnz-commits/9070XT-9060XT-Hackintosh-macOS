@@ -43,19 +43,41 @@ n48vcnrt::Code vcnrtSend(const DeviceContext&dev,bool up,uint32_t&response,uint3
  if(serial==UINT64_MAX||begin>UINT64_MAX-kVcnrtSendUs)return Code::Mailbox;
  const uint64_t deadline=begin+kVcnrtSendUs;
  sent=1;smu_note_traffic();
- // The soft-minimum power hints (navi48-vcnhint / Navi48VcnPowerHint, vcn_hint_pure.h) go out before the power message, which stays
- // the last one. Without them the VCN clock governor runs the decoder at its start-up profile: on the card three 4K60 HEVC streams
- // saturate it at ~8 ms a picture. shortcut: soft minimums only on this path; workload / feature / DF entries stay vcnrt=2 only.
+ // Video clocks while the VCN is powered: soft minimums sent before the power message, which stays the last one. Without them the VCN
+ // clock governor keeps the decoder at its start-up clock: on the card a 4K HEVC picture took 5.8 ms (three 4K60 streams saturate it),
+ // 2.7 ms with DCLK0 / VCLK0 held at 2000 MHz. Default (no soft-minimum in navi48-vcnhint / Navi48VcnPowerHint): this card's own
+ // maximum DCLK0 / VCLK0 (GetMaxDpmFreq) at power-up, its minimum (GetMinDpmFreq) back at power-down. Entries given there replace it
+ // (e.g. 0x40640064,0x50640064 = 100 MHz, i.e. off). shortcut: soft minimums only on this path; workload / feature / DF stay vcnrt=2.
  {
-  uint32_t hints[n48vhint::kMaxHints]={};vcn50HintWords(hints);
-  for(uint32_t w:hints){
-   if(!n48vhint::min_ok(w))continue;
-   const uint32_t param=n48vhint::entry_param(w,!up);
-   WREG32(dev,rr,0);WREG32(dev,ar,param);WREG32(dev,mr,n48vhint::kMsgSetSoftMinByFreq);
+  auto ask=[&](uint32_t m,uint32_t param,uint32_t&reply)->bool{
+   WREG32(dev,rr,0);WREG32(dev,ar,param);WREG32(dev,mr,m);
    uint32_t a=0;
    for(unsigned i=0;i<500;++i){a=RREG32(dev,rr);if(a||probe_now_us()>=deadline)break;IOSleep(1);}
-   SMU_LOG("VCNRT hint SetSoftMinByFreq param=%x response=%x (%s)",param,a,up?"up":"down");
-   if(!a||a==UINT32_MAX){smu_boot_dpm_invalidate();return Code::Transport;}   // unanswered: never stack the power message on it
+   reply=a==SMUResp::OK?RREG32(dev,ar):0u;
+   SMU_LOG("VCNRT clock msg=%x param=%x response=%x reply=%u (%s)",m,param,a,reply,up?"up":"down");
+   if(!a||a==UINT32_MAX){smu_boot_dpm_invalidate();return false;}   // unanswered: never stack the power message on it
+   return true;
+  };
+  static uint32_t autoRest[2]={0,0};   // DCLK0, VCLK0: the soft minimum a power-down returns to (0 = nothing owed)
+  uint32_t hints[n48vhint::kMaxHints]={};vcn50HintWords(hints);
+  bool given=false;uint32_t reply=0;
+  for(uint32_t w:hints){
+   if(!n48vhint::min_ok(w))continue;
+   given=true;
+   if(!ask(n48vhint::kMsgSetSoftMinByFreq,n48vhint::entry_param(w,!up),reply))return Code::Transport;
+  }
+  for(uint32_t k=0;k<2&&(!given||!up);++k){
+   const uint32_t clk=4u+k;   // PPCLK_DCLK_0, PPCLK_VCLK_0
+   if(!up){
+    if(!autoRest[k])continue;
+    if(!ask(n48vhint::kMsgSetSoftMinByFreq,(clk<<16)|autoRest[k],reply))return Code::Transport;
+    autoRest[k]=0;continue;
+   }
+   uint32_t lo=0,hi=0;
+   if(!ask(0x1Du/*GetMinDpmFreq*/,clk<<16,lo)||!ask(0x1Eu/*GetMaxDpmFreq*/,clk<<16,hi))return Code::Transport;
+   if(lo<25u||hi<=lo||hi>4000u)continue;   // no sane range from this firmware: leave the governor alone
+   if(!ask(n48vhint::kMsgSetSoftMinByFreq,(clk<<16)|hi,reply))return Code::Transport;
+   autoRest[k]=lo;
   }
  }
  WREG32(dev,rr,0);WREG32(dev,ar,0);WREG32(dev,mr,msg);
