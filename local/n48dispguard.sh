@@ -7,7 +7,16 @@
 B=/usr/local/navi48/local/dispctl
 vcn() { ioreg -r -c Navi48Bringup -d 1 -k Navi48,VCNRuntime 2>/dev/null | grep -oE "VCNRT [a-z]+ seq=[0-9]+" | head -1; }
 last=""   # empty: the first "up" seen after the guard starts (VCN may power up before it at boot) also resets
+# 2026-12-18: the login session start makes WindowServer reallocate every display surface (the boot progress bar ends, the desktop appears); entries
+# learned around it can sit on the wrong display. Reset once, 1 s after a user owns the console (auto-login included): the earliest point that sticks.
+cuser=$(stat -f %Su /dev/console 2>/dev/null)
 while :; do
+  nu=$(stat -f %Su /dev/console 2>/dev/null)
+  if [ ! -f /usr/local/navi48/local/no-dispguard ] && [ "$nu" != "$cuser" ] && [ -n "$nu" ] && [ "$nu" != root ]; then
+    sleep 1; r=$("$B" m6reset 2>&1 | tail -1)
+    logger -t n48dispguard "login of $nu: $r"
+  fi
+  cuser=$nu
   if [ ! -f /usr/local/navi48/local/no-dispguard ]; then
     if "$B" 2>/dev/null | grep -q "hwmirror 1"; then
       sleep 2
@@ -21,5 +30,5 @@ while :; do
       last=$now
     fi
   fi
-  sleep 5
+  sleep 1
 done
