@@ -188,3 +188,17 @@ that open. Keep fix A active until then.
   (link live / mode set complete), not the online flag. Switch removed again.
 - Conclusion for upstream: the pairing is correct whenever DP2 is live before the third display is published. Flicker-free
   routing needs the display identity (the submitting pipe) to reach the present path, instead of a learned surface table.
+
+## The transaction / pipe dump (2026-12-18 22:34, kernel 7ed9fec, page-safe; m6x-dump-boot.txt)
+
+- Transaction (first page): the only identity is txn+0x28 = the pipe. Pipe object (first page): +0x98 = its framebuffer
+  (port k), +0x284 = its index k. No CG display ID, framebuffer registry ID or other display identity anywhere.
+  So WindowServer's choice is carried ONLY by which pipe it submits on; the kernel is told nothing else.
+- This boot: pipe 0 (fb MAG #1) carried the main desktop (menu bar on MAG #1), pipe 1 (fb MAG #2) carried 1920x1080
+  (17 surfaces = the TV), pipe 2 (fb TV) carried 3840x2160 (15 = MAG #2). Static indices do not fit: IOAccelIndex/port
+  says TV = 2; IOFramebufferOpenGLIndex (MAG #1 2, MAG #2 0, TV 1) would put MAG #2 on pipe 0. What fits every logged boot
+  (and fix D's zero-crossing boot): WindowServer hands pipes 0,1,2 to displays in the ORDER THEY BECOME USABLE
+  (MAG #1, TV, MAG #2 here: DP2 relinks last after its wake drop).
+- Design conclusion: the driver assumes pipe k = port k (fixed at probe), WindowServer assigns pipes in arrival order and
+  says nothing else. The driver brings every display into use itself, so it can record the usable order and map pipe k ->
+  the k-th usable display's port: deterministic, any monitors, hot-plug aware (update on each arrival / departure).
