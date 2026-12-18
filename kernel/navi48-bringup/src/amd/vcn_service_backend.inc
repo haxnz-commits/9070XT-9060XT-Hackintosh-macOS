@@ -780,14 +780,19 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
    if(!l.enc)decStop=stopped?1u:2u;
    // local vcn-recover: what the failed ring start saw (it was a bare "reply-unavailable" in the bridge before).
    if(rc==Code::RingFailed)
-    AMDGPU_LOG("vcnrt","ring start FAILED at CREATE: error %u, waited %u us, rptr %x->%x wptr %x, bootReady %u, power start/test/stop %x/%x/%x, status %x, stop %s",
+    AMDGPU_LOG("vcnrt","ring start FAILED at CREATE: error %u, waited %u us, rptr %x->%x wptr %x, bootReady %u, power start/test/stop %x/%x/%x, status %x, stop rptr %x, stop %s",
      unsigned(r.test.ring.error),r.test.ring.waitedUs,r.test.ring.rptrBefore,r.test.ring.rptrAfter,r.test.ring.wptr,unsigned(r.test.ring.bootReady),
-     r.test.ring.powerAfterStart,r.test.ring.powerAfterTest,r.test.ring.powerAfterStop,r.test.ring.statusAfterTest,r.test.ring.stopped?"proven":"NOT proven");
+     r.test.ring.powerAfterStart,r.test.ring.powerAfterTest,r.test.ring.powerAfterStop,r.test.ring.statusAfterTest,r.test.ring.stopRptr,r.test.ring.stopped?"proven":"NOT proven");
    // local vcn-recover: a decoder's FIRST ring start that failed, with the hardware stop of that start proven (startDpgAndTest
    // runs the stop sequence after every failed start and reports it in stopped), while this is the only session: no firmware
    // ever ran anything of any session. Free it, keep the service, power the VCN down so the next CREATE starts cold (as
    // amdgpu does after a failed ring test) instead of quarantining video until reboot. Shares the bounded recovery budget.
-   const bool ringRecoverable=rc==Code::RingFailed&&!l.enc&&active()==1u&&!hadRing&&!running&&r.test.ring.stopped&&
+   // A ring test that timed out with the read pointer never moved (also not by the stop) is proven idle the other way: the
+   // firmware never fetched a dword, so nothing it was given can be in flight; the stop's rptr==wptr wait can never pass then
+   // (seen 19 Dec on the RX 9060 XT: error 7, rptr 0->0, stop rptr 0, "stop NOT proven").
+   const bool neverFetched=r.test.ring.error==n48vcn::RingError::RingTimeout&&r.test.ring.bootReady&&
+    r.test.ring.rptrAfter==r.test.ring.rptrBefore&&r.test.ring.stopRptr==r.test.ring.rptrBefore;
+   const bool ringRecoverable=rc==Code::RingFailed&&!l.enc&&active()==1u&&!hadRing&&!running&&(r.test.ring.stopped||neverFetched)&&
     can_soft_recover(true,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries);
    const bool recoverable=ringRecoverable||(rc==Code::DecodeFailed&&active()==1u&&hadRing&&
     can_soft_recover(stopped,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries));
