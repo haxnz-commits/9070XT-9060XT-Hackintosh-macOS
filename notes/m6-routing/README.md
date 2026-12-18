@@ -48,3 +48,14 @@ Base: branch `m6-routing` (from `video-9060xt`, itself from `dp2-4k-cache`). Run
 - kernel.md: kernel learner, slot/instance mapping, m6swap, ambiguity handling
 - metal.md: Navi48Metal scanout routing (how a present is attributed to a pipe and a surface)
 - framebuffer.md: RDNA4FB framebuffer index <-> connector <-> OTG instance, and what changes on VCN power-up / screensaver
+
+## Test results (2026-12-18 evening, kernel with fixes A+B, UUID 0CBEC42F)
+
+- Fix A (size rule) works for MAG #2 vs TV: WindowServer consistently submits the TV's 1920x1080 surfaces on the instance-1
+  pipe and MAG #2's 3840x2160 ones on the instance-2 pipe; A re-routed all of them (29 decisions in the first minute),
+  0 ambiguous entries, Metal counters clean (inst_mismatch 0, inst_geom_mismatch 0, refused 0).
+- Fix B (new IOSurface object under a reused ID) fired 3x on the B-only boot; 0x on the A+B boot.
+- Remaining: MAG #2 intermittently shows MAG #1's picture. The table did NOT change between flickering and stable
+  (2:2 4:1 5:0 7:1 8:2 9:1 11:0 12:2 16:0 17:0 6:1 13:0): one ID mapped to monitor A (4 or 6, MAG #2 had 4 entries) is
+  drawn with MAG #1's content, shown whenever MAG #1 redraws into that buffer. Size cannot separate the two identical 4K
+  MAGs. dispctl m6reset (relearn) made it stable; the user is watching for when it comes back to find the trigger.
