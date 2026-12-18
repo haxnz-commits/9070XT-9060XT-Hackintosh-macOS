@@ -515,6 +515,11 @@ struct KernelEnv {
                 e.backAccel = a == acc; e.backDm = d == dm; e.fb = f;
                 e.inst = n48m6::inst_of_fb(map, f);
                 e.fbOk = n48m6::inst_valid(e.inst);
+                // local patch (m6-routing, diagnostic): WindowServer addresses dm+0x88[k] as the display whose framebuffer has IOAccelIndex k. Log whether this slot's own +0x98
+                // framebuffer carries IOAccelIndex == slot; a mismatch on slots 1 / 2 would be the constant monitor A <-> B crossing (mapping.md section 4).
+                uint32_t ax = 0xFFFFFFFFu;
+                if (e.fbOk && refs[e.inst]) if (OSNumber *n = OSDynamicCast(OSNumber, refs[e.inst]->getProperty("IOAccelIndex"))) ax = n->unsigned32BitValue();
+                DLOG("m6: dm slot %u: pipe %#llx fb %#llx -> instance %u, that fb's IOAccelIndex %u%s", i, (unsigned long long)pp, (unsigned long long)f, e.inst, ax, ax == i ? "" : "  <-- SLOT != IOAccelIndex");
             }
         }
         m6_release_refs(refs);                                             // the map only held addresses for the comparison above
