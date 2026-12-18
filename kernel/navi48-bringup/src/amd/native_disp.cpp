@@ -132,11 +132,23 @@ static void arrival_note(uint32_t inst, const char *why) {      // (global entry
     __atomic_store_n(&gArrBusy, 0u, __ATOMIC_RELEASE);
     if (!added) return;
     DLOG("m6: display arrival %u: instance %u (%s) -> display pipe %u - local patch m6-routing E", n, inst, why ? why : "-", n);
-    n48disp_m6_request_reset_after_ms(1000u);      // surfaces learned under the earlier mapping are dropped and relearned
+    // (E2) no table reset here: a reset makes every display relearn (a visible flicker), and with the pipes mapped by arrival (and the late slot by
+    // elimination) nothing was learned on the wrong display; a reused surface ID on a new object is replaced at once (fix B)
 }
 static uint32_t arrival_inst(uint32_t slot) {      // slot >= 1 -> the instance that became usable in that place, kInstNone = not yet
     const uint32_t n = __atomic_load_n(&gArrN, __ATOMIC_ACQUIRE);
-    return slot >= 1u && slot - 1u < n ? gArr[slot - 1u] : n48m6::kInstNone;
+    if (slot >= 1u && slot - 1u < n) return gArr[slot - 1u];
+    // (E2) the next place, by elimination: when exactly one extra display with a framebuffer has no place yet, it is the one that will take this slot
+    // (the late DP2 behind an HDMI display that is already in place 1), so its pipe never falls back to the crossed framebuffer mapping meanwhile.
+    if (slot != n + 1u) return n48m6::kInstNone;
+    uint32_t left = n48m6::kInstNone, nleft = 0u;
+    for (uint32_t inst = n48m6::kInstMonA; inst <= n48m6::kInstMonB; ++inst) {
+        if (!__atomic_load_n(&gD.m6Fb.fb[inst], __ATOMIC_ACQUIRE)) continue;
+        bool listed = false;
+        for (uint32_t i = 0; i < n; ++i) if (gArr[i] == inst) listed = true;
+        if (!listed) { left = inst; ++nleft; }
+    }
+    return nleft == 1u && n >= 1u ? left : n48m6::kInstNone;
 }
 
 // ---- the stand-in memory object (11h.1 F1): static storage, one per pipe slot; slot 5 (release) and slot 39 (map) answer, every other slot returns 0 ------------------------------------------
