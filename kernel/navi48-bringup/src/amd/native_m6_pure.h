@@ -123,6 +123,7 @@ struct SurfEnt {
     volatile uint64_t seen;                                                                   // LRU key: the table's event number at the last sighting (learn or routed present) on ANY instance
     volatile uint32_t tx[kInstCount]; volatile uint32_t mask;                                 // per instance: that pipe's submit count at its last sighting; mask = the instances that have seen this ID
     volatile uint64_t sq[kInstCount];                                                         // per instance: the table's event number at its last sighting
+    volatile uint64_t obj;                                                                    // local patch (m6-routing B): the IOSurface kernel object last learned under this ID (0 = not known)
 };
 enum Learn : uint32_t { kLNew = 0, kLSame = 1, kLBecameAmbiguous = 2, kLWasAmbiguous = 3, kLFull = 4, kLBadId = 5, kLBadInst = 6, kLBusy = 7, kLReplaced = 8, kLEvicted = 9, kLearnCount = 10 };
 // kLFull is no longer returned (0.0.660: a full table evicts); the slot is kept so the counters' indices do not move.
@@ -133,6 +134,7 @@ struct SurfTable {
     volatile uint64_t seq;                  // the table's event clock
     uint64_t learn[kLearnCount];
     uint64_t resets, touches;
+    uint64_t objnew;                        // local patch (m6-routing B): entries replaced because a NEW IOSurface object came back under a reused ID
 };
 // Does this result CHANGE what the table says (the property must be republished)?
 constexpr bool learn_changed(uint32_t r) { return r == kLNew || r == kLBecameAmbiguous || r == kLReplaced || r == kLEvicted; }
@@ -146,8 +148,9 @@ inline bool owner_stale(const SurfEnt &e, uint32_t o, uint32_t tn, uint64_t now)
     return now - __atomic_load_n(&e.sq[o], __ATOMIC_RELAXED) >= kStaleEvents;
 }
 // Writers hold `busy`. A whole-entry rewrite goes through id 0 (id first, the new id last). That does NOT make a reader's view atomic: a reader that matched the OLD id can read inst / flags of the NEW entry (0.0.661, R4: lookup_surface re-reads the id after the fields and retries / answers unknown).
-inline void ent_fill(SurfEnt &e, uint32_t id, uint32_t inst, uint32_t flags, uint32_t tx, uint64_t sq) {
+inline void ent_fill(SurfEnt &e, uint32_t id, uint32_t inst, uint32_t flags, uint32_t tx, uint64_t sq, uint64_t obj = 0ull) {
     __atomic_store_n(&e.id, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&e.obj, obj, __ATOMIC_RELAXED);
     __atomic_store_n(&e.inst, inst, __ATOMIC_RELAXED);
     __atomic_store_n(&e.flags, flags, __ATOMIC_RELAXED);
     for (uint32_t i = 0; i < kInstCount; ++i) { __atomic_store_n(&e.tx[i], 0u, __ATOMIC_RELAXED); __atomic_store_n(&e.sq[i], 0ull, __ATOMIC_RELAXED); }
@@ -180,7 +183,11 @@ inline uint32_t victim_slot(const SurfTable &t) {
     return best;
 }
 inline bool acquire_busy(SurfTable &t) { uint32_t exp = 0u; return __atomic_compare_exchange_n(&t.busy, &exp, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE); }
-inline uint32_t learn_surface(SurfTable &t, uint32_t id, uint32_t inst, bool m6flip = false) {   // m6flip: the eviction victim is victim_slot (R3); false = 0.0.660's lru_slot
+// local patch (m6-routing B): `obj` = the IOSurface kernel object of this submit (0 = unknown). IOSurface IDs are reused lowest-free, so when WindowServer reallocates
+// its display surfaces (login, lock screen / screensaver, the VCN power-up) a NEW surface for one monitor comes back under an ID another monitor just freed. The stale rule
+// below needs 64 submits / 256 events to notice; until then the ID routes to the OLD monitor or goes AMBIGUOUS (the screens swap / flicker). A different object under a
+// known ID is a different surface by definition: the entry is replaced at once. The same object on two pipes (a real mirror) still goes through the old rules.
+inline uint32_t learn_surface(SurfTable &t, uint32_t id, uint32_t inst, bool m6flip = false, uint64_t obj = 0ull) {   // m6flip: the eviction victim is victim_slot (R3); false = 0.0.660's lru_slot
     if (id == 0u) { __atomic_add_fetch(&t.learn[kLBadId], 1ull, __ATOMIC_RELAXED); return kLBadId; }
     if (!inst_valid(inst)) { __atomic_add_fetch(&t.learn[kLBadInst], 1ull, __ATOMIC_RELAXED); return kLBadInst; }
     if (!acquire_busy(t)) { __atomic_add_fetch(&t.learn[kLBusy], 1ull, __ATOMIC_RELAXED); return kLBusy; }
@@ -193,20 +200,22 @@ inline uint32_t learn_surface(SurfTable &t, uint32_t id, uint32_t inst, bool m6f
     if (hit < kMaxSurf) {
         SurfEnt &e = t.e[hit];
         const uint32_t owner = __atomic_load_n(&e.inst, __ATOMIC_RELAXED);
-        if ((__atomic_load_n(&e.flags, __ATOMIC_RELAXED) & kEntAmbiguous) != 0u) {
+        const uint64_t eo = __atomic_load_n(&e.obj, __ATOMIC_RELAXED);
+        if (obj != 0ull && eo != 0ull && eo != obj) { ent_fill(e, id, inst, 0u, tx, sq, obj); t.objnew++; r = kLReplaced; }   // (B) a new surface under a reused ID: this instance's now
+        else if ((__atomic_load_n(&e.flags, __ATOMIC_RELAXED) & kEntAmbiguous) != 0u) {
             uint32_t live = 0u;                                                       // the OTHER instances still seeing this ID
             for (uint32_t o = 0; o < kInstCount; ++o) if (o != inst && (e.mask & ent_bit(o)) != 0u && !owner_stale(e, o, __atomic_load_n(&t.txn[o], __ATOMIC_RELAXED), sq)) live |= ent_bit(o);
-            if (live == 0u) { ent_fill(e, id, inst, 0u, tx, sq); r = kLReplaced; }       // every other owner is gone: the ID is this instance's again
+            if (live == 0u) { ent_fill(e, id, inst, 0u, tx, sq, obj); r = kLReplaced; }       // every other owner is gone: the ID is this instance's again
             else { __atomic_store_n(&e.mask, live, __ATOMIC_RELAXED); ent_mark(e, inst, tx, sq); r = kLWasAmbiguous; }
-        } else if (owner == inst) { ent_mark(e, inst, tx, sq); r = kLSame; }
-        else if (owner_stale(e, owner, __atomic_load_n(&t.txn[owner], __ATOMIC_RELAXED), sq)) { ent_fill(e, id, inst, 0u, tx, sq); r = kLReplaced; }     // the old owner went stale: the ID was freed and reused
+        } else if (owner == inst) { ent_mark(e, inst, tx, sq); if (eo == 0ull && obj != 0ull) __atomic_store_n(&e.obj, obj, __ATOMIC_RELAXED); r = kLSame; }
+        else if (owner_stale(e, owner, __atomic_load_n(&t.txn[owner], __ATOMIC_RELAXED), sq)) { ent_fill(e, id, inst, 0u, tx, sq, obj); r = kLReplaced; }     // the old owner went stale: the ID was freed and reused
         else { ent_mark(e, inst, tx, sq); __atomic_store_n(&e.flags, kEntAmbiguous, __ATOMIC_RELEASE); r = kLBecameAmbiguous; }                          // seen on two LIVE pipes: refused everywhere from now on
     } else if (n < kMaxSurf) {
-        ent_fill(t.e[n], id, inst, 0u, tx, sq);
+        ent_fill(t.e[n], id, inst, 0u, tx, sq, obj);
         __atomic_store_n(&t.n, n + 1u, __ATOMIC_RELEASE);
         r = kLNew;
     } else {
-        ent_fill(t.e[m6flip ? victim_slot(t) : lru_slot(t)], id, inst, 0u, tx, sq);                          // full: the entry not seen for the longest time makes room
+        ent_fill(t.e[m6flip ? victim_slot(t) : lru_slot(t)], id, inst, 0u, tx, sq, obj);                          // full: the entry not seen for the longest time makes room
         r = kLEvicted;
     }
     __atomic_store_n(&t.busy, 0u, __ATOMIC_RELEASE);
@@ -235,6 +244,7 @@ inline bool reset_table(SurfTable &t) {
     __atomic_store_n(&t.n, 0u, __ATOMIC_RELEASE);                            // readers see an empty table first, then the entries are cleared
     for (uint32_t i = 0; i < kMaxSurf; ++i) {
         __atomic_store_n(&t.e[i].id, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&t.e[i].obj, 0ull, __ATOMIC_RELAXED);
         __atomic_store_n(&t.e[i].inst, kInstNone, __ATOMIC_RELAXED); __atomic_store_n(&t.e[i].flags, 0u, __ATOMIC_RELAXED); __atomic_store_n(&t.e[i].mask, 0u, __ATOMIC_RELAXED); __atomic_store_n(&t.e[i].seen, 0ull, __ATOMIC_RELAXED);
         for (uint32_t k = 0; k < kInstCount; ++k) { __atomic_store_n(&t.e[i].tx[k], 0u, __ATOMIC_RELAXED); __atomic_store_n(&t.e[i].sq[k], 0ull, __ATOMIC_RELAXED); }
     }

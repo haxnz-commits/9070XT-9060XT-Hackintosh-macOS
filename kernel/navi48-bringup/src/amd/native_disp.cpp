@@ -210,7 +210,7 @@ struct KernelEnv {
     }
     // A deferred publish is flushed by ANY path that runs after its gap: every submit of every pipe (here), the DP's 1 s status call (n48disp_m6_flush from n1c_scan_status) and Status2.
     void m6_flush_deferred() { if (n48m6flip_latched_on()) (void)n48m6::pub_rate_flush(gD.m6Rate, now_ns(), [this]() { m6_publish_now(); }); }
-    uint32_t m6_learn(uint32_t id, uint32_t inst) {
+    uint32_t m6_learn(uint32_t id, uint32_t inst, uint64_t obj = 0ull) {
         m6_flush_deferred();
         // local patch (experiment): NVRAM navi48-m6swap=1 swaps the monitor A / monitor B instance of a LEARNED surface. On the RX 9060 XT 3-display layout the
         // second DisplayPort monitor's 4K surfaces were learned on the HDMI instance and vice versa (the HDMI pipe got downscaled 4K frames, pipe 1 none).
@@ -224,7 +224,9 @@ struct KernelEnv {
             DLOG("m6: NVRAM navi48-m6swap: %s - local patch", swap ? "ON (monitor A / B swapped when learning)" : "off");
         }
         if (swap && (inst == n48m6::kInstMonA || inst == n48m6::kInstMonB)) inst = inst == n48m6::kInstMonA ? n48m6::kInstMonB : n48m6::kInstMonA;
-        const uint32_t r = n48m6::learn_surface(gD.m6Surf, id, inst, n48m6flip_latched_on());   // (R3) with navi48-m6flip the eviction victim is the owner's own distance (victim_slot), not `seen`
+        const uint64_t objnew0 = gD.m6Surf.objnew;
+        const uint32_t r = n48m6::learn_surface(gD.m6Surf, id, inst, n48m6flip_latched_on(), obj);   // (R3) with navi48-m6flip the eviction victim is the owner's own distance (victim_slot), not `seen`
+        if (gD.m6Surf.objnew != objnew0 && gD.m6Surf.objnew <= 64ull) DLOG("m6: surface %u came back as a NEW IOSurface (reused ID): replaced on instance %u (%llu so far) - local patch m6-routing B", id, inst, (unsigned long long)gD.m6Surf.objnew);
         if (n48m6::learn_counted(r)) __atomic_add_fetch(&gD.m6Learned, 1ull, __ATOMIC_RELAXED);
         if (n48m6::learn_changed(r)) {
             if (!n48m6flip_latched_on() || n48m6::log_admit(gD.m6LogNs, now_ns())) {   // (S-2) with navi48-m6flip the per-change line is rate-limited (1/s); OFF: every change logs, as 0.0.660
