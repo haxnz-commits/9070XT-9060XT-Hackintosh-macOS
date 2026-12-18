@@ -159,3 +159,21 @@ the IOAccelIndex the family stamped on each framebuffer. Two identical 4K MAGs a
   (no IOAcceleratorFamily2 binary in this checkout, and no disassembly allowed on the Mac). Section 4 is the measurement that
   replaces that.
 - `dm+0x88[k]` was never logged on any boot; the i29a "learn where" lines give pipe pointers and +0x98, not slot numbers.
+
+## Result of the section 4 check (2026-12-18 21:30, kernel d214475, UUID 52663AA0)
+
+All three slots straight:
+    dm slot 0: pipe ...e2800 fb ...74000 -> instance 0, that fb's IOAccelIndex 0
+    dm slot 1: pipe ...51800 fb ...80000 -> instance 1, that fb's IOAccelIndex 1
+    dm slot 2: pipe ...f1c00 fb ...88000 -> instance 2, that fb's IOAccelIndex 2
+So section 5 is NOT the fix: the kernel's pipe -> framebuffer -> instance view is consistent, and WindowServer itself submits
+the TV's frames on slot 1 (MAG #2's pipe) and MAG #2's on slot 2.
+
+Registry creation order (IDs) suggests WindowServer hands out pipes in display ARRIVAL order, not by IOAccelIndex:
+    IOAccelDisplayPipeUserClient2 0x7ae -> TV display0/AppleDisplay 0x7b0/0x7b2 (first display up)
+    IOAccelDisplayPipeUserClient2 0x7bb -> MAG #1 display0/AppleDisplay 0x7bd/0x7bf
+    IOAccelDisplayPipeUserClient2 0x7c8 -> (third) ; MAG #2 display0/AppleDisplay 0x847/0x849 (DP2 comes up last: idle slot / relink)
+Hypothesis: the first aux display to arrive (the TV) gets the first aux pipe (slot 1), the late DP2 gets slot 2: the constant
+crossing, and exactly why m6swap worked. Next: extend the ucprobe hook (apple/Navi48AccelPeer.cpp:1774-1800) to log, per
+IOAccelDisplayPipeUserClient2, its pipe (uc+0xe8) and the framebuffer / display it was opened for; then bind pipe -> instance at
+that open. Keep fix A active until then.
