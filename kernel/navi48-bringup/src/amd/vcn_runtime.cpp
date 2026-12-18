@@ -194,8 +194,9 @@ static void publish(IOService&s,Report&r,uint64_t*out) {
  // local patch (m6-routing C): a VCN power change makes WindowServer reallocate its display surfaces; some come back under IDs another display just
  // freed and the surface table routes one of a display's buffers to the wrong monitor (the flicker). Empty the table once it has settled (3 s), so
  // every buffer is relearned from its own pipe. Replaces the display guard script's reset on the same event.
- // (m6-routing E2) disabled: with pipes mapped by arrival order the reset only causes a relearn flicker; fix B replaces reused IDs exactly.
- // if(r.op==Op::Up||r.op==Op::Down||r.op==Op::IdleDown)::n48disp_m6_request_reset_after_ms(3000u);
+ // (m6-routing C, restored after E2/E3) the login reallocation coincides with the VCN power-up; the early resets (E3) come before it, so this one is
+ // the reset that settles the displays after login.
+ if(r.op==Op::Up||r.op==Op::Down||r.op==Op::IdleDown)::n48disp_m6_request_reset_after_ms(3000u);
 // VCN45-BEGIN
  if(enabled()){publish45(s,r,out);return;}
 // VCN45-END
