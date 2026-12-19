@@ -2,7 +2,8 @@
 //  amdgpu_sysmem.h — DMA-able system memory for the GPU (kernel IOKit).
 //  Replaces the reference's IOBufferMemoryDescriptor::Create + IODMACommand
 //  pairs: one physically contiguous, zeroed buffer with a CPU pointer and the
-//  bus address the GPU uses (no IOMMU on this platform: bus == physical).
+//  device address the GPU uses. VT-d (19 Dec 2026): `bus` / pages[] are DEVICE addresses: the host physical
+//  address with no IOMMU (DisableIoMapper=true, as before), the system mapper's IOVA when macOS uses VT-d.
 //
 #pragma once
 #include <stdint.h>
@@ -11,6 +12,10 @@
 class IOBufferMemoryDescriptor;
 
 namespace amdgpu {
+
+// True when macOS installed a system IOMapper (VT-d on). Device addresses are then IOVAs, not host physical:
+// code that turns a device address back into a CPU mapping (withPhysicalAddress of a PTE target) must not run.
+bool iommu_active();
 
 struct SysMem {
     IOBufferMemoryDescriptor *md { nullptr };
@@ -24,7 +29,7 @@ struct SysMem {
 // power of two), zero-filled. Returns kIOReturnSuccess or an error.
 kern_return_t sysmem_alloc(SysMem &m, uint64_t size, uint64_t align = 4096);
 // roadmap-4k160 808: the same, but NOT physically contiguous: `size` (a page multiple) in 4 KiB pages anywhere below 2^48,
-// zero-filled and wired (prepare()d). pages[0 .. size/4096) receives each page's physical address. m.bus stays 0 (there is
+// zero-filled and wired (prepare()d). pages[0 .. size/4096) receives each page's device address (see top). m.bus stays 0 (there is
 // no single bus address): only callers that map page by page may use it. sysmem_free releases it like any SysMem.
 kern_return_t sysmem_alloc_pages(SysMem &m, uint64_t size, uint64_t *pages, uint64_t npages);
 void          sysmem_free (SysMem &m);

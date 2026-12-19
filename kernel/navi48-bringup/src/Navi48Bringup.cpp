@@ -135,6 +135,9 @@ struct HwBridge final : n48::HwAccess {
 static n48rebar::Census readRebarCensus(IOPCIDevice *pci) {
 	return n48rebar::census_read([pci](uint32_t o) -> uint32_t { return pci->configRead32(o); });
 }
+// True host physical address of a BAR range. getPhysicalAddress() is getPhysicalSegment(0,0,0): under VT-d that MAPS the
+// BAR in the system IOMMU and returns the IOVA (0x100000000 here), which made every BAR check below DISAGREE.
+static uint64_t barPhys(IODeviceMemory *m) { IOByteCount l = 0; return (uint64_t)m->getPhysicalSegment(0, &l, kIOMemoryMapperNone); }
 static uint64_t readCfgBar0(IOPCIDevice *pci) {
 	const uint32_t lo = pci->configRead32(kIOPCIConfigBaseAddress0);
 	const uint32_t hi = ((lo & 0x6) == 0x4) ? pci->configRead32(kIOPCIConfigBaseAddress1) : 0;
@@ -157,7 +160,7 @@ static void latchPciBars(IOPCIDevice *pci) {
 		if (!m) continue;
 		const uint64_t len = m->getLength();
 		if (len == 0) continue;
-		base[n] = (uint64_t)m->getPhysicalAddress(); size[n] = len; n++;
+		base[n] = barPhys(m); size[n] = len; n++;
 		if (i == 0) { io0Base = base[n - 1]; io0Len = len; }
 		N48LOG("pci bars: register %#x -> [%#llx, +%#llx)", kRegs[i], (unsigned long long)base[n - 1], (unsigned long long)len);
 	}
@@ -263,7 +266,7 @@ bool Navi48Bringup::mapVramAperture() {
 	rebarCurMB = rebarFound ? (n48rebar::entry_bytes(cen.e[e0].ctrlReg) >> 20) : 0ull;
 	if (rebarFound) N48LOG("rebar census: BAR0 offers sizes mask %#x, smallest %llu MiB, current %llu MiB (ResizeAppleGpuBars code for 'smallest' = the lowest set bit)", rebarMask, (unsigned long long)(n48rebar::entry_min_bytes(rebarMask) >> 20), (unsigned long long)rebarCurMB);
 	n48rebar::PlanIn pin {};
-	pin.ioLen = fullLen; pin.ioAddr = (uint64_t)bar->getPhysicalAddress(); pin.cfgAddr = cfgAddr;
+	pin.ioLen = fullLen; pin.ioAddr = barPhys(bar); pin.cfgAddr = cfgAddr;
 	pin.rebarPresent = cen.found && e0 >= 0; pin.rebarBytes = pin.rebarPresent ? n48rebar::entry_bytes(cen.e[e0].ctrlReg) : 0ull;
 	pin.vramBytes = static_cast<uint64_t>(vramMB) << 20; pin.hiReserve = amdgpu::kVramHiTotalReserve;
 	pin.consoleOff = n48rebar::kNoConsole; pin.consoleLen = 0; pin.mapCap = kMaxBar0Map;
@@ -323,8 +326,8 @@ bool Navi48Bringup::mapDoorbells() {
 	{   // (F2) IOPCIFamily's BAR2 address must be config space's (the self-ring aperture is pointed at the config-space one): same equality rule as BAR0
 		const uint32_t clo = pciDevice->configRead32(kIOPCIConfigBaseAddress2);
 		const uint32_t chi = ((clo & 0x6) == 0x4) ? pciDevice->configRead32(kIOPCIConfigBaseAddress3) : 0;
-		if (!n48rebar::bar_addr_agree((uint64_t)bar->getPhysicalAddress(), n48rebar::cfg_bar_addr(clo, chi))) {
-			N48LOG("doorbell: BAR2 refused: IOPCIFamily address %#llx != config space %#llx", (unsigned long long)bar->getPhysicalAddress(), (unsigned long long)n48rebar::cfg_bar_addr(clo, chi));
+		if (!n48rebar::bar_addr_agree(barPhys(bar), n48rebar::cfg_bar_addr(clo, chi))) {
+			N48LOG("doorbell: BAR2 refused: IOPCIFamily address %#llx != config space %#llx", (unsigned long long)barPhys(bar), (unsigned long long)n48rebar::cfg_bar_addr(clo, chi));
 			return false;
 		}
 	}
