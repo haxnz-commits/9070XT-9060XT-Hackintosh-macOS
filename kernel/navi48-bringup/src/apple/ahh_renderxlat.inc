@@ -150,6 +150,8 @@ static bool render_collect_pending(uint32_t &nPte, uint64_t &rootTable, uint64_t
 static bool render_page_io(uint64_t page, uint32_t *copy, uint32_t off, const uint32_t *src, uint32_t len, uint32_t &bad) {
     bad = 0;
     if (off > 1024u || len > 1024u - off) return false;
+    static bool sVtdLogged;
+    if (vtd_refuse("render_page_io", sVtdLogged)) return false;
     const IODirection dir = src ? kIODirectionInOut : kIODirectionIn;
     IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)page, (IOByteCount)4096, dir);
     if (!md) return false;

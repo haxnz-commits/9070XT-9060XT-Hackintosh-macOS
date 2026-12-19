@@ -181,7 +181,7 @@ static uint8_t hook_gart_add(void *self, IOMemoryDescriptor *md, uint64_t *outAd
     bool allOk = true;
     while (off < len) {
         IOByteCount segLen = 0;
-        addr64_t pa = md->getPhysicalSegment(off, &segLen, kIOMemoryMapperNone);
+        addr64_t pa = md->getPhysicalSegment(off, &segLen, 0);   // device address: the IOVA under VT-d, physical without
         if (pa == 0 || segLen == 0) { allOk = false; break; }
         if (!navi48_gart_bind_at(gartAddr + off, (uint64_t)pa, (uint64_t)segLen))
             allOk = false;

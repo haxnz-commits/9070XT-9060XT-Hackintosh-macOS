@@ -2464,7 +2464,10 @@ static uint32_t vm_ib_dump_impl(uint64_t vaIn, uint64_t *outPhys, uint32_t *outF
     for (uint32_t i = 0; i < 0x400; i++) sBuf[i] = 0;
     bool got = false;
 
-    if (isSystem) {
+    static bool sVtdLogged;
+    if (isSystem && vtd_refuse("vmib", sVtdLogged)) {
+        // got stays false
+    } else if (isSystem) {
         IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
             (IOPhysicalAddress)pageBase, (IOByteCount)4096, kIODirectionIn);
         if (!md) {
