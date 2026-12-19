@@ -605,8 +605,6 @@ static inline bool hm100_mine()
 // gfx_hm100.h's mk: ONE physical 4 KiB page, direction N48_HM_DIR_OUTIN (kIODirectionOutIn) or N48_HM_DIR_IN (kIODirectionIn).
 static uint32_t hm100_mk(void *, uint64_t page, uint32_t dir, void **mdOut, void **mapOut, uint64_t *kva)
 {
-    static bool sVtdLogged;
-    if (vtd_refuse("hm100_mk", sVtdLogged)) return 0u;
     const IODirection d = dir == N48_HM_DIR_OUTIN ? kIODirectionOutIn : kIODirectionIn;
     IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)page, 4096, d);
     if (!md) return 0u;
@@ -696,7 +694,7 @@ static uint32_t gfxc_read_core(const GfxcVm &vm, uint64_t va, uint32_t *dst, uin
         if (isSys) {
             if (sysPages) (*sysPages)++;
             static bool sVtdLogged;
-            if (vtd_refuse("gfxc_read_core", sVtdLogged)) break;
+            if (vtd_refuse("gfxc_read_core", sVtdLogged, page)) break;
             // 0.0.277, bound replaced 0.0.386: only map what can be RAM on this machine - below the RAM top and
             // outside the 32-bit PCI hole [0xA0000000, 0x100000000) where BAR0 (arm11 read 0xd0000000) and the MMIO windows
             // live - so a stale leaf cannot make us read a device register. THE PCI-HOLE HALF IS'S, UNCHANGED; the RAM
@@ -822,7 +820,7 @@ static uint32_t gfxc_write_sys(const GfxcVm &vm, uint64_t va, const uint32_t *sr
         uint32_t k = (4096u - off) / 4u;
         if (k > n - put) k = n - put;
         static bool sVtdLogged;
-        if (vtd_refuse("gfxc_write_sys", sVtdLogged)) break;
+        if (vtd_refuse("gfxc_write_sys", sVtdLogged, page)) break;
         if (n48_rt_refuse(page, gRamTopUse)) break;    // the read's guard, same predicate, same bound (difference 3 above)
         bool ok = false;
         // build 0.0.543 item A (switch 100): inside THIS thread's own GFX-call scope, through the call's OUTIN map (after the

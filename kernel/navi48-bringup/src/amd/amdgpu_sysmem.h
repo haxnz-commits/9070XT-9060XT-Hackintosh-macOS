@@ -16,6 +16,9 @@ namespace amdgpu {
 // True when macOS installed a system IOMapper (VT-d on). Device addresses are then IOVAs, not host physical:
 // code that turns a device address back into a CPU mapping (withPhysicalAddress of a PTE target) must not run.
 bool iommu_active();
+// Device address (GART/GPUVM PTE target) -> host physical, for code that maps a PTE target for the CPU. Identity without
+// an IOMMU; under VT-d the system mapper's lookup. 0 = not a live mapping (refuse).
+uint64_t dev_to_cpu(uint64_t dev);
 
 struct SysMem {
     IOBufferMemoryDescriptor *md { nullptr };

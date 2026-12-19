@@ -728,12 +728,8 @@ bool navi48_gart_read_page(uint64_t gartAddr, void *dst, uint32_t len) {
 		       (unsigned long long)page, (unsigned long long)pte);
 		return false;
 	}
-	const uint64_t phys = (pte & 0xFFFFFFF000ULL) + off;
-	if (amdgpu::iommu_active()) {   // VT-d: the PTE target is an IOVA, withPhysicalAddress would map the wrong RAM
-		static bool sLogged;
-		if (!sLogged) { sLogged = true; N48LOG("navi48_gart_read_page: skipped, VT-d on: PTE targets are IOVAs"); }
-		return false;
-	}
+	const uint64_t phys = amdgpu::dev_to_cpu((pte & 0xFFFFFFF000ULL) + off);   // VT-d: the PTE holds an IOVA
+	if (!phys) { N48LOG("gart-read: page %#llx: PTE %#llx has no IOMMU mapping, refusing", (unsigned long long)page, (unsigned long long)pte); return false; }
 
 	IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
 	    (IOPhysicalAddress)phys, (IOByteCount)len, kIODirectionIn);
@@ -842,12 +838,8 @@ bool navi48_gart_write_page(uint64_t gartAddr, const void *src, uint32_t len) {
 		       (unsigned long long)page, (unsigned long long)pte);
 		return false;
 	}
-	const uint64_t phys = (pte & 0xFFFFFFF000ULL) + off;
-	if (amdgpu::iommu_active()) {   // VT-d: the PTE target is an IOVA, withPhysicalAddress would map the wrong RAM
-		static bool sLogged;
-		if (!sLogged) { sLogged = true; N48LOG("navi48_gart_write_page: skipped, VT-d on: PTE targets are IOVAs"); }
-		return false;
-	}
+	const uint64_t phys = amdgpu::dev_to_cpu((pte & 0xFFFFFFF000ULL) + off);   // VT-d: the PTE holds an IOVA
+	if (!phys) { N48LOG("gart-write: page %#llx: PTE %#llx has no IOMMU mapping, refusing", (unsigned long long)page, (unsigned long long)pte); return false; }
 
 	IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
 	    (IOPhysicalAddress)phys, (IOByteCount)len, kIODirectionOut);

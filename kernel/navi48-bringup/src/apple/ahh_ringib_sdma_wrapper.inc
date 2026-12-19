@@ -2442,7 +2442,7 @@ static uint32_t vm_ib_dump_impl(uint64_t vaIn, uint64_t *outPhys, uint32_t *outF
     const uint64_t leafAddr = leaf & 0x0000FFFFFFFFF000ull;
     const bool isSystem = ((leaf >> 1) & 1ull) != 0;
     // A 64 KiB leaf covers the low 16 bits of the VA; a 4 KiB PTE only the low 12.
-    const uint64_t pageBase = viaSubTable ? leafAddr
+    uint64_t pageBase = viaSubTable ? leafAddr
                                           : ((leafAddr + (va & 0xf000ull)) & ~0xfffull);
     const uint32_t offInPage = (uint32_t)(va & 0xfffu);
     if (outPhys) *outPhys = pageBase;
@@ -2465,7 +2465,7 @@ static uint32_t vm_ib_dump_impl(uint64_t vaIn, uint64_t *outPhys, uint32_t *outF
     bool got = false;
 
     static bool sVtdLogged;
-    if (isSystem && vtd_refuse("vmib", sVtdLogged)) {
+    if (isSystem && vtd_refuse("vmib", sVtdLogged, pageBase)) {
         // got stays false
     } else if (isSystem) {
         IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(

@@ -7,6 +7,12 @@ namespace amdgpu {
 
 bool iommu_active() { IOMapper::checkForSystemMapper(); return IOMapper::gSystem != nullptr; }
 
+uint64_t dev_to_cpu(uint64_t dev) {
+    if (!iommu_active()) return dev;
+    const uint64_t pa = IOMapper::gSystem->mapToPhysicalAddress(dev & ~4095ull);
+    return pa ? (pa & ~4095ull) | (dev & 4095ull) : 0;
+}
+
 // Device address of md at off: getPhysicalSegment with mapper option 0 is the system mapper's IOVA under VT-d and the
 // host physical address without one, so the no-IOMMU result is unchanged. The first such call maps the whole descriptor
 // (unlocked), which is why both allocators make it here, once, before the buffer is shared.

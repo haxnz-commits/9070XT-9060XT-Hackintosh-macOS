@@ -2384,7 +2384,7 @@ static uint32_t flushdrop_page(uint64_t page, uint32_t off, uint32_t len, bool e
     bad = 0;
     for (uint32_t k = 0; k < 4; k++) head[k] = 0;
     static bool sVtdLogged;
-    if (vtd_refuse("flushdrop_page", sVtdLogged)) return 0xFFu;
+    if (vtd_refuse("flushdrop_page", sVtdLogged, page)) return 0xFFu;
     IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
         (IOPhysicalAddress)page, (IOByteCount)4096,
         doWrite ? kIODirectionInOut : kIODirectionIn);

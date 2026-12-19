@@ -147,10 +147,12 @@ extern void navi48_note_external_vram_mapping(); // retained aliases block DP ow
                                     // (tests/gfx_spill_test.cpp)
 
 #define HWLOG(fmt, ...) ::amdgpu::n48_logf("AppleHardwareHook: " fmt "\n", ##__VA_ARGS__)
-// VT-d: a PTE target is an IOVA, so withPhysicalAddress of it maps the wrong RAM. true = refuse (logged once per site).
-static inline bool vtd_refuse(const char *name, bool &logged) {
-    if (!::amdgpu::iommu_active()) return false;
-    if (!logged) { logged = true; HWLOG("%s: skipped, VT-d on: PTE targets are IOVAs", name); }
+// VT-d: a PTE target is an IOVA; turn it into the host physical page before withPhysicalAddress. No-op without an IOMMU.
+// true = refuse (no live mapping; logged once per site).
+static inline bool vtd_refuse(const char *name, bool &logged, uint64_t &page) {
+    const uint64_t pa = ::amdgpu::dev_to_cpu(page);
+    if (pa) { page = pa; return false; }
+    if (!logged) { logged = true; HWLOG("%s: VT-d: PTE target %#llx has no IOMMU mapping, refused", name, (unsigned long long)page); }
     return true;
 }
 
