@@ -2343,16 +2343,24 @@ void n1c_latch_bar0_conflict(bool conflict) {
 }
 
 // ---- BoImportHost (0.0.612, ABI 1.9) ----------------------------------------------------------------------------------------------------
-// The pure collect_pages' segment source over a prepare()d descriptor: the physical address of byte `off` and the length of the contiguous run there. CPU physical == bus (no IOMMU on this platform).
+// The pure collect_pages' segment source over a prepare()d descriptor: the address of byte `off` and the length of the contiguous run there.
+// opt kIOMemoryMapperNone = CPU physical (the BAR / DRAM guards), 0 = the device address (the system mapper's IOVA under VT-d, CPU physical without).
 struct DescSeg {
     IOMemoryDescriptor *md;
+    IOOptionBits opt;
     uint64_t phys(uint64_t off, uint64_t *len) {
         IOByteCount seg = 0;
-        const addr64_t pa = md->getPhysicalSegment((IOByteCount)off, &seg, kIOMemoryMapperNone);
+        const addr64_t pa = md->getPhysicalSegment((IOByteCount)off, &seg, opt);
         *len = pa != 0 ? (uint64_t)seg : 0ull;
         return (uint64_t)pa;
     }
 };
+// After the guards passed on the CPU physical list: under VT-d re-read it as device addresses for the GPU (once, right after prepare(): the first call maps the descriptor, unlocked).
+static uint32_t device_pages(IOMemoryDescriptor *md, uint64_t size, uint64_t *pages, uint64_t cap) {
+    if (!amdgpu::iommu_active()) return kOk;   // no IOMMU: CPU physical is the device address
+    DescSeg seg { md, 0 };
+    return collect_pages(seg, size, pages, cap);
+}
 // Order: (1) argument and advisory cap check, no lock, nothing touched; (2) wire the caller's range and read its physical pages OUTSIDE the client lock (prepare() may fault pages in and
 // sleep: a racing close must not wait for a page-in); (3) under the session lock and gCliLock: the HUNG gate, the AUTHORITATIVE cap check, the handle, the optional map, the record. A failure before (3)
 // completes leaves nothing mapped, so the descriptor is completed and released even under the HUNG latch (no PTE ever named those pages).
@@ -2383,7 +2391,7 @@ IOReturn n1c_bo_import_host(const N1cRef &ref, task_t task, uint64_t hostVa, uin
     }
     uint64_t *pages = static_cast<uint64_t *>(IOMalloc((vm_size_t)(pre.pages * sizeof(uint64_t))));
     if (pages == nullptr) { md->complete(); md->release(); return kIOReturnNoMemory; }
-    DescSeg seg { md };
+    DescSeg seg { md, kIOMemoryMapperNone };
     const uint32_t crc = collect_pages(seg, size, pages, kImportMaxPages);
     if (crc != kOk) {
         IOFree(pages, (vm_size_t)(pre.pages * sizeof(uint64_t)));
@@ -2404,6 +2412,12 @@ IOReturn n1c_bo_import_host(const N1cRef &ref, task_t task, uint64_t hostVa, uin
                     v == kPageInBar ? "inside a PCI BAR of this GPU" : v == kPageAboveDram ? "above the top of DRAM" : "no BAR list latched");
             return kIOReturnBadArgument;
         }
+    }
+    if (device_pages(md, size, pages, kImportMaxPages) != kOk) {
+        IOFree(pages, (vm_size_t)(pre.pages * sizeof(uint64_t)));
+        md->complete(); md->release();
+        N1C_LOG("import refused: the caller's range %#llx + %llu KiB has no usable device (IOVA) page list", (unsigned long long)hostVa, (unsigned long long)(size >> 10));
+        return kIOReturnNoMemory;
     }
     IOReturn rc = kIOReturnSuccess;
     bool taken = false;
@@ -4144,7 +4158,10 @@ static void s3_va_dump(const char *what, uint64_t rootPa, uint64_t vaCanonical, 
         if (!ok) { how = got ? how : "walk failed"; break; }
         if (!got) { firstTarget = target; firstLeaf = e; }
         const uint32_t inPage = (uint32_t)((4096u - (target & 0xfffu)) / 4u), n = (ndw - got) < inPage ? (ndw - got) : inPage;
-        if (e & kPteSystem) {
+        if ((e & kPteSystem) && amdgpu::iommu_active()) {   // the leaf holds an IOVA, not a CPU physical address: no reverse lookup
+            static bool said; if (!said) { said = true; N1C_LOG("s3resume: probe: system-memory leaves skipped: VT-d on, leaf targets are IOVAs"); }
+            how = "system memory (skipped: VT-d)"; break;
+        } else if (e & kPteSystem) {
             IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)target, n * 4u, kIODirectionOut);
             if (md == nullptr) { how = "system memory (no descriptor)"; break; }
             const IOByteCount rd = md->readBytes(0, d + got, n * 4u);

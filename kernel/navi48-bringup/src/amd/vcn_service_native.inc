@@ -131,6 +131,8 @@ static uint64_t surfProbe(uint64_t va){   // the page now behind a caller addres
  if(md){if(md->prepare()==kIOReturnSuccess){IOByteCount seg=0;pa=uint64_t(md->getPhysicalSegment(0,&seg,kIOMemoryMapperNone));md->complete();}md->release();}
  return pa&~0xFFFull;
 }
+// The CPU physical page at `off` of a cached (wired) surface: compared with surfProbe, as e.pages holds IOVAs under VT-d.
+static uint64_t surfCpu(IOMemoryDescriptor*md,uint64_t off){IOByteCount seg=0;return uint64_t(md->getPhysicalSegment(IOByteCount(off),&seg,kIOMemoryMapperNone))&~0xFFFull;}
 // Review 0.1.1 M1: every entry not used for kSurfIdleNs is released by a timer of its own, whether or not its client decodes again (a
 // paused player's freed surfaces otherwise stayed wired, and XNU's object reaper waits for such a wiring to end). Armed when an entry is
 // kept or used, never pushed later while pending, re-armed while entries remain.
@@ -172,7 +174,7 @@ static SurfEntry*surfFind(uint64_t owner,uint32_t handle,uint64_t base,uint64_t 
   if(__atomic_load_n(&e.owner,__ATOMIC_ACQUIRE)!=owner||__atomic_load_n(&e.condemned,__ATOMIC_ACQUIRE)||e.handle!=handle||e.va!=base||e.bytes!=bytes)continue;
   __atomic_fetch_add(&e.inUse,1u,__ATOMIC_SEQ_CST);
   if(__atomic_load_n(&e.owner,__ATOMIC_SEQ_CST)!=owner||!e.md||!e.pages||!e.n){__atomic_fetch_sub(&e.inUse,1u,__ATOMIC_SEQ_CST);return nullptr;}   // being released: a miss
-  if(e.task==current_task()&&surfProbe(base)==(e.pages[0]&~0xFFFull)&&surfProbe(base+bytes-4096ull)==(e.pages[e.n-1]&~0xFFFull)){cnt(gSurfHits);return &e;}
+  if(e.task==current_task()&&surfProbe(base)==surfCpu(e.md,0)&&surfProbe(base+bytes-4096ull)==surfCpu(e.md,bytes-4096ull)){cnt(gSurfHits);return &e;}
   __atomic_fetch_sub(&e.inUse,1u,__ATOMIC_SEQ_CST);
   cnt(gSurfStale);(void)surfTryRelease(e,owner);return nullptr;   // the address shows other memory now
  }
@@ -270,10 +272,10 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
       if(md&&md->prepare()==kIOReturnSuccess){
        wired.md=md;wired.n=uint32_t(bytes/4096ull);
        wired.pages=static_cast<uint64_t*>(IOMalloc(size_t(wired.n)*sizeof(uint64_t)));
-       DescSeg seg{md};
+       DescSeg seg{md,kIOMemoryMapperNone};
        if(wired.pages&&collect_pages(seg,bytes,wired.pages,wired.n)==kOk){
         const bool barsOk=__atomic_load_n(&gBarsState,__ATOMIC_ACQUIRE)==1u;
-        if(import_first_refused(wired.pages,wired.n,barsOk?gBars:nullptr,barsOk?gNBars:0u,::n48::hw_hook_ramtop_derived_or_zero())>=wired.n){
+        if(import_first_refused(wired.pages,wired.n,barsOk?gBars:nullptr,barsOk?gNBars:0u,::n48::hw_hook_ramtop_derived_or_zero())>=wired.n&&device_pages(md,bytes,wired.pages,wired.n)==kOk){
          so={wired.pages,wired.n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};
          // keep it for the session's next pictures in this surface (the entry takes the descriptor, page list, and reserved byte charge)
          cached=surfKeep(surfOwner,d.handle,base,bytes,wired.md,wired.pages,wired.n,now_ns(),true);

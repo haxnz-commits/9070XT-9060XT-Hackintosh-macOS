@@ -152,7 +152,7 @@ static bool gartWindow(amdgpu::BringupContext&ctx,unsigned idx,const uint64_t*pa
    uint64_t pa=0;
    if(pages)pa=pages[i+j];
    else if(sysView[idx])pa=sysView[idx][i+j];   // 0.1.1
-   else{IOByteCount seg=0;pa=uint64_t(sysMem[idx].md?sysMem[idx].md->getPhysicalSegment(IOByteCount(uint64_t(i+j)*4096ull),&seg,kIOMemoryMapperNone):0);}
+   else{IOByteCount seg=0;pa=uint64_t(sysMem[idx].md?sysMem[idx].md->getPhysicalSegment(IOByteCount(uint64_t(i+j)*4096ull),&seg,0):0);}   // device address (IOVA under VT-d)
    if(!pa)return false;
    chunk[j]=(pa&~0xFFFull)|PTEFlags::SYSMEM_RW;
   }
